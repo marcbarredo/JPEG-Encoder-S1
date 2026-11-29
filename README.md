@@ -143,7 +143,7 @@ looks for the JPEG quality that gives the closest file size.
 | JPEG | 21191 | 34.20 | 0.9156 |
 | JPEG2000 | 20896 | 35.32 | 0.9277 |
 
-Both files have almost the same size (X% difference). JPEG2000 gets the higher PSNR (A dB against B dB) and the higher SSIM (C against D), so at the same size it keeps more of the image.
+Both files have almost the same size (1.4% difference). JPEG2000 achieves a higher PSNR (35.32 dB vs 34.20 dB) and a higher SSIM (0.9277 vs 0.9156), indicating better image reconstruction quality at a similar file size.
 
 Zoom (8x) on the same part of the image. Original, JPEG and JPEG2000:
 
