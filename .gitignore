@@ -1,2 +1,9 @@
-# Ignore raw uncompressed YUV files
+# Python cache files
+__pycache__/
+*.py[cod]
+
+# Pytest cache
+.pytest_cache/
+
+# YUV files
 *.yuv

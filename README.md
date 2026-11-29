@@ -1,142 +1,161 @@
 # JPEG-Encoder-S1
 
-## Description
-This repository contains the implementation of Seminar 1, focused on image compression techniques, JPEG encoding, JPEG2000 and FFmpeg.
+Seminar 1: JPEG, JPEG2000 and FFmpeg. Everything is in `first_seminar.py`, the JPEG vs JPEG2000 test is in
+`ex9_battle.py` and the unit tests are in `tests/`.
 
-## Exercises
-1. FFmpeg installation
-2. RGB ↔ YUV conversion
-3. Chroma subsampling
-4. Image resizing with FFmpeg
-5. Zigzag scanning
-6. DCT and quantization
-7. Run-length encoding
-8. Mini-JPEG vs FFmpeg
-9. JPEG vs JPEG2000
-10. AI code review
+Authors: Marc Barredo (U209162) and Aran Bori (U232829)
 
-## Technologies
-- Python
-- FFmpeg
-- NumPy
-- SciPy
-- PyWavelets
-- pytest
+## Exercise 1 - FFmpeg
 
-## Authors
-Marc Barredo - U209162
-Aran Bori - U232829
+Installed FFmpeg 9.0.2 (gyan.dev full build, Windows). Screenshots:
+`screenshots/ffmpegVersion.png` and `screenshots/ffmpegCodecs.png`.
 
+## Exercise 2 - RGB <-> YUV
 
-### Exercise 2 – RGB ↔ YUV Conversion
+`ColorTranslator` converts with the BT.601 coefficients (the analog YUV ones,
+from the Wikipedia YUV article). Test with RGB (255, 100, 50): going to YUV
+and back gives about (254.999, 99.999, 50.004), and after rounding we get
+(255, 100, 50) again.
 
-A `ColorTranslator` class was implemented to convert RGB colors to YUV and back using BT.601 coefficients.
+It is not exact because the inverse coefficients are rounded to 5 decimals,
+so the two matrices are not perfect inverses (the float error alone would be
+around 1e-13). Also, this YUV has negative U and V values, so it can not be
+saved in a byte without adding an offset, and the class does not clip
+values to 0-255.
 
-The round-trip conversion was tested using RGB = (255, 100, 50). The recovered values were approximately (254.999, 99.999, 50.004).
+## Exercise 3 - Chroma
 
-Small numerical differences appeared due to floating-point precision and approximated transformation coefficients. However, after rounding to integer values, the original RGB color was successfully recovered.
+Sizes of the raw 640x360 image with each pixel format:
 
-**Conclusion:** The RGB ↔ YUV conversion works correctly for the tested color, with negligible reconstruction errors.
-
-### Exercise 3 – Chroma Subsampling
-
-The image was converted into four different chroma subsampling formats using FFmpeg: YUV 4:4:4, 4:2:2, 4:2:0 and 4:1:1.
-
-| Format | Raw file size | Size reduction |
+| Format | Size (bytes) | Reduction |
 |---|---:|---:|
-| 4:4:4 | 691,200 bytes | 0% |
-| 4:2:2 | 460,800 bytes | 33.33% |
-| 4:2:0 | 345,600 bytes | 50% |
-| 4:1:1 | 345,600 bytes | 50% |
+| 4:4:4 | 691,200 | 0% |
+| 4:2:2 | 460,800 | 33.3% |
+| 4:2:0 | 345,600 | 50% |
+| 4:1:1 | 345,600 | 50% |
 
-Despite the differences in file size, no significant visual differences were observed between the reconstructed images.
+4:2:0 and 4:1:1 weigh the same because both keep a quarter of the color
+samples, just arranged differently.
 
-A second experiment was performed by applying Gaussian blur separately to the chrominance (U, V) and luma (Y) channels.
+Gaussian blur only on U and V barely changes the image, blur only on Y ruins
+it:
 
-Blurring the chrominance channels produced only minor visual changes, while blurring the luma channel caused a noticeable loss of sharpness and texture.
+![blur](screenshots/Figure_1.png)
 
-**Conclusion:** JPEG and many video codecs use chroma subsampling because human vision is more sensitive to spatial detail in luminance than in chrominance. This allows the amount of color information to be reduced while preserving most of the perceived image quality.
+Why: the eye is much more sensitive to brightness detail than to color
+detail, so JPEG and video codecs keep Y at full resolution and throw away
+part of the color.
 
-### Exercise 4 – Image Resizing with FFmpeg
+## Exercise 4 - Resize with FFmpeg
 
-The original image (640 × 360 pixels) was resized using FFmpeg to three different resolutions: 320 × 180, 160 × 90 and 80 × 45.
+`ImageResizer` calls FFmpeg with `subprocess`. Original is 640x360 (48,802
+bytes as PNG).
 
-A Python class called ImageResizer was implemented using the subprocess module to automate the resizing process.
+| Version | Resolution | PNG size (bytes) |
+|---|---|---:|
+| 1/2 | 320x180 | 108,540 |
+| 1/4 | 160x90 | 30,716 |
+| 1/8 | 80x45 | 8,656 |
 
-Three scaling algorithms were compared: nearest neighbor, bilinear and bicubic.
+The 1/2 PNG is bigger than the original: PNG is lossless and the original
+file is already very well compressed, so file size is not a good measure
+here.
 
-Results:
+Algorithms at 80x45: neighbor (9,240 bytes) looks pixelated with stair-step
+edges, bilinear (8,322 bytes) is smoother and a bit blurry, bicubic (8,656
+bytes) is in the middle. The default of FFmpeg is bicubic: resizing without
+`-sws_flags` gives exactly the same file as `-sws_flags bicubic` (checked
+with `cmp`).
 
-Nearest neighbor: Produced more visible pixelation and irregular edges.
+## Exercise 5 - Zigzag
 
-Bilinear: Generated smoother transitions, but some details appeared less defined.
+`ZigzagEncoder` has `zigzag()` and `inverse_zigzag()`. With a matrix with the
+values 0-63 the sequence starts `0, 1, 8, 16, 9, 2, 3, 10...` and the inverse
+gives back the same matrix.
 
-Bicubic: Provided a good balance between smoothness and edge definition.
+Why this order: after the DCT the big coefficients are in the top left and
+the small ones in the bottom right, so zigzag leaves the zeros together at
+the end of the list.
 
-FFmpeg's libswscale normally uses bicubic interpolation by default when no alternative scaling algorithm is specified.
+## Exercise 6 - DCT and quantization
 
-Conclusion: Reducing the image resolution decreases the amount of spatial information. The interpolation algorithm influences the visual appearance of the resized image, particularly edge sharpness, smoothness and aliasing artifacts.
+The DCT is written by hand with a matrix `C` and checked against scipy
+(`np.allclose` gives True). The quantization uses the standard luminance
+table and the libjpeg formula for the quality (1-100). It is the only lossy
+step: divide by the table and round.
 
-### Exercise 5 – Zigzag Scanning
+Test on one 8x8 block with a lot of detail:
 
-A `ZigzagEncoder` class was implemented to convert an 8×8 matrix into a sequence of 64 values following the JPEG zigzag scanning pattern.
-
-The class includes two methods: `zigzag()` and `inverse_zigzag()`.
-
-The implementation was tested using an 8×8 matrix containing values from 0 to 63. The inverse operation successfully reconstructed the original matrix without information loss.
-
-**Conclusion:** Zigzag scanning orders DCT coefficients approximately from low to high spatial frequencies. After quantization, this arrangement tends to group zero-valued coefficients toward the end of the sequence, improving the efficiency of subsequent run-length encoding.
-
-### Exercise 6 - DCT + quantization
-
-The DCT transforms the 8x8 block of pixels into frequencies. The top-left corner represents average brightness and low frequencies, while the bottom-right corner represents fine details. 
-We wrote the DCT by hand using matrix C and verified that it matches scipy.
-
-Quantization is the only step that loses information: dividing by the table and rounding. The table has larger numbers at high frequencies, which the eye notices less.
-
-The result table:
-| Quality | Zeros (out of 64) | High-frequency zeros (out of 16) | Mean error |
+| Quality | Zeros (of 64) | Zeros bottom right (of 16) | Mean error |
 |---|---:|---:|---:|
-| 90 | 28 | 12 | 2.5 |
+| 90 | 28 | 12 | 2.50 |
 | 50 | 49 | 16 | 6.26 |
 | 10 | 54 | 16 | 12.38 |
 
-**Conclusion:** As the quality decreases, the high-frequency coefficients drop to zero (almost all of them at quality 50), which is why zigzag and RLE compress so well afterward. In return, the error increases. We can see it on the screenshot ex6_quantization.png
+![quantization](screenshots/ex6_quantization.png)
 
-### Exercise 7 – Run-Length Encoding
+When the quality goes down the high frequency coefficients become zero
+first, and the error grows.
 
-A `RLEEncoder` class was implemented with two methods: `encode()` and `decode()`.
+## Exercise 7 - RLE
 
-The encoder groups consecutive repeated values into `(value, count)` pairs, while the decoder reconstructs the original sequence.
+`RLEEncoder` turns a list into `(value, count)` pairs and back. With the
+quantized block at quality 50 (after zigzag) the 64 values become 19 pairs,
+and the last pair is 39 zeros in a row. Decoding gives back exactly the same
+values.
 
-The implementation was first tested using a simple sequence containing repeated zeros. The original sequence was successfully recovered without information loss.
+## Exercise 8 - Mini-JPEG vs FFmpeg
 
-The encoder was then tested with real quantized DCT coefficients from an 8×8 image block, using a quality factor of 50.
+`MiniJPEG` does 8x8 blocks -> DCT -> quantization -> zigzag -> RLE on the
+gray image, and decodes it back. Our "size" is the number of RLE pairs (we
+do not write a real file, there is no Huffman). The image has 230,400 pixels.
 
-**Results:**
-- Original coefficients: 64
-- RLE pairs: 19
-- Final zero run: 39 consecutive zeros
-- Exact RLE reconstruction: True
-
-The number of sequence elements was reduced from 64 coefficients to 19 pairs, although this does not directly represent a reduction in storage size because each pair contains two values.
-
-**Conclusion:** Run-length encoding is a lossless compression technique particularly effective for sequences containing repeated values. Quantization produces many zero coefficients, and zigzag scanning groups them toward the end of the sequence, improving RLE efficiency.
-
-### Exercise 8 - Mini-JPEG vs FFmpeg
-We implemented a Mini-JPEG encoder using DCT, quantization, zigzag scanning, and RLE.
-
-| Compressor | Quality | Size (bytes) | PSNR |
+| Compressor | Quality | Size | PSNR |
 |---|---|---:|---:|
-| Mini-JPEG | 90 | 349,416* | 41.53 dB |
-| Mini-JPEG | 50 | 160,260* | 34.57 dB |
-| Mini-JPEG | 10 | 61,716* | 29.28 dB |
-| FFmpeg | 2 | 53,091 | 43.27 dB |
-| FFmpeg | 10 | 17,510 | 33.78 dB |
-| FFmpeg | 25 | 9,767 | 29.96 dB |
+| Mini-JPEG | 90 | 87,354 RLE pairs | 41.53 dB |
+| Mini-JPEG | 50 | 40,065 RLE pairs | 34.57 dB |
+| Mini-JPEG | 10 | 15,429 RLE pairs | 29.28 dB |
+| FFmpeg `-q:v 2` | - | 53,091 bytes | 43.27 dB |
+| FFmpeg `-q:v 10` | - | 17,510 bytes | 33.78 dB |
+| FFmpeg `-q:v 25` | - | 9,767 bytes | 29.96 dB |
 
-*Mini-JPEG sizes are estimated; FFmpeg sizes are actual file sizes.*
+Hardest compression with FFmpeg on the b/w image (`-q:v 31`): 8,747 bytes,
+PSNR 29.24 dB. The image is still recognizable but the fine detail is lost
+and the 8x8 blocks are visible.
 
-An additional grayscale JPEG was generated using maximum compression (-q:v 31), resulting in a file size of 8,747 bytes. The image remained recognizable, although fine details were lost and compression artifacts became visible.
+The numbers can not be compared directly (pairs vs bytes), but FFmpeg gets
+a similar PSNR with much less data: it uses Huffman coding, optimized
+tables and a real file format. Ours works, and PSNR goes down with the
+quality as expected.
 
-**Conclusion:** Lower quality reduces the amount of encoded data but also decreases image quality. FFmpeg achieves much smaller file sizes at comparable PSNR due to more efficient encoding techniques, including Huffman coding.
+## Exercise 9 - DWT and JPEG vs JPEG2000
+
+`DWTCodec` (PyWavelets, haar, one level) splits the image in 4 subbands and
+the inverse gives back the original exactly.
+
+![subbands](screenshots/ex9_dwt_subbands.png)
+
+For the battle, `ex9_battle.py` makes the JPEG2000 file with FFmpeg and then
+looks for the JPEG quality that gives the closest file size.
+
+| Format | Size (bytes) | PSNR (dB) | SSIM |
+|---|---:|---:|---:|
+| JPEG | 21191 | 34.20 | 0.9156 |
+| JPEG2000 | 20896 | 35.32 | 0.9277 |
+
+Both files have almost the same size (X% difference). JPEG2000 gets the higher PSNR (A dB against B dB) and the higher SSIM (C against D), so at the same size it keeps more of the image.
+
+Zoom (8x) on the same part of the image. Original, JPEG and JPEG2000:
+
+![original](screenshots/ex9_zoom_original.png)
+![jpeg](screenshots/ex9_zoom_jpeg.png)
+![jpeg2000](screenshots/ex9_zoom_jpeg2000.png)
+
+In the JPEG zoom we can see flat 8x8 blocks (blocking), with small color tiles in the smooth areas. In the JPEG2000 zoom there are no blocks, but the image is smoother and blurrier and loses the fine texture.
+
+If JPEG2000 wins, why does everybody still use JPEG? Because JPEG was
+already everywhere when JPEG2000 came out, and every browser, phone, camera
+and program opens it. JPEG2000 is much slower and needs more memory to
+encode and decode, browsers (except Safari) never supported it, and it
+had patent and license worries at the beginning. A better codec is not
+enough if nothing can open the files.
