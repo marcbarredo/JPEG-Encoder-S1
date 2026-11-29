@@ -102,3 +102,41 @@ The result table:
 | 10 | 54 | 16 | 12.38 |
 
 **Conclusion:** As the quality decreases, the high-frequency coefficients drop to zero (almost all of them at quality 50), which is why zigzag and RLE compress so well afterward. In return, the error increases. We can see it on the screenshot ex6_quantization.png
+
+### Exercise 7 – Run-Length Encoding
+
+A `RLEEncoder` class was implemented with two methods: `encode()` and `decode()`.
+
+The encoder groups consecutive repeated values into `(value, count)` pairs, while the decoder reconstructs the original sequence.
+
+The implementation was first tested using a simple sequence containing repeated zeros. The original sequence was successfully recovered without information loss.
+
+The encoder was then tested with real quantized DCT coefficients from an 8×8 image block, using a quality factor of 50.
+
+**Results:**
+- Original coefficients: 64
+- RLE pairs: 19
+- Final zero run: 39 consecutive zeros
+- Exact RLE reconstruction: True
+
+The number of sequence elements was reduced from 64 coefficients to 19 pairs, although this does not directly represent a reduction in storage size because each pair contains two values.
+
+**Conclusion:** Run-length encoding is a lossless compression technique particularly effective for sequences containing repeated values. Quantization produces many zero coefficients, and zigzag scanning groups them toward the end of the sequence, improving RLE efficiency.
+
+### Exercise 8 - Mini-JPEG vs FFmpeg
+We implemented a Mini-JPEG encoder using DCT, quantization, zigzag scanning, and RLE.
+
+| Compressor | Quality | Size (bytes) | PSNR |
+|---|---|---:|---:|
+| Mini-JPEG | 90 | 349,416* | 41.53 dB |
+| Mini-JPEG | 50 | 160,260* | 34.57 dB |
+| Mini-JPEG | 10 | 61,716* | 29.28 dB |
+| FFmpeg | 2 | 53,091 | 43.27 dB |
+| FFmpeg | 10 | 17,510 | 33.78 dB |
+| FFmpeg | 25 | 9,767 | 29.96 dB |
+
+*Mini-JPEG sizes are estimated; FFmpeg sizes are actual file sizes.*
+
+An additional grayscale JPEG was generated using maximum compression (-q:v 31), resulting in a file size of 8,747 bytes. The image remained recognizable, although fine details were lost and compression artifacts became visible.
+
+**Conclusion:** Lower quality reduces the amount of encoded data but also decreases image quality. FFmpeg achieves much smaller file sizes at comparable PSNR due to more efficient encoding techniques, including Huffman coding.
