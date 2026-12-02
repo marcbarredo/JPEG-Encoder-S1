@@ -1,0 +1,7 @@
+# Keep the build context small: Docker doesn't need these
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.git/
+ffmpeg/
+*.md
