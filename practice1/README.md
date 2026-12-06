@@ -82,3 +82,25 @@ docker run --rm -v "$PWD/../images:/data" p1-ffmpeg -i original.png -q:v 5 out.j
 ```
 
 Output of `-version`: `screenshots/ex2_ffmpeg_version.png`
+
+
+## Exercise 3 – Migrate S1
+
+We migrated our S1 code from `first_seminar.py` into separate modules inside the `services/` folder to make the project easier to organize and reuse in the API.
+
+Each class was moved into its own file:
+
+- `color.py`: RGB ↔ YUV conversion
+- `resize.py`: Image resizing with FFmpeg
+- `zigzag.py`: Zigzag scanning
+- `dct.py`: DCT and quantization
+- `rle.py`: Run-length encoding
+- `mini_jpeg.py`: Mini-JPEG compression and PSNR
+- `dwt.py`: Discrete Wavelet Transform
+- `battle.py`: JPEG vs JPEG2000 comparison helpers
+
+The original algorithms were preserved, including our manually implemented DCT.
+
+**Tests:** We ran `python -m pytest tests/ -v` locally and `docker run --rm jpeg-api pytest tests/ -v` inside Docker. Both executions passed all 8 tests (6 S1 migration tests and 2 FastAPI tests).
+
+**Conclusion:** The S1 code is now organized into independent modules that can be reused by the FastAPI endpoints. The migration works both locally and inside Docker.

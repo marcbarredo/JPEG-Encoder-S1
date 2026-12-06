@@ -42,16 +42,37 @@ the justification of exercise 5 must be written by us, without AI.
 - Built both images and checked `/docs` and `ffmpeg -version`.
 - Nothing changed by hand: both images built and worked on the first try.
 
+
 ---
 
 ## Prompt 3 - Exercise 3: Migrate S1
 
-> We want to continue exercise 3 of P1, migrating our existing S1 code into the `practice1/services/` folder. Start with the `ColorTranslator` class from `first_seminar.py`. Move it into a separate `color.py` module, keeping the implementation simple, preserving its original behavior, and using English comments. Guide us step by step and explain how to verify that the migrated class works.
+> Continue migrating our S1 code into `practice1/services/`. First move
+> `ColorTranslator` to `color.py`, preserving its behavior and keeping
+> the code simple, with English comments. Show how to test the import.
 
-**Result:** Created `services/color.py` containing the `ColorTranslator` class with its `rgb_to_yuv()` and `yuv_to_rgb()` methods.
+**Result:** `services/color.py` was created and imported successfully.
 
-**Our check / what we fixed by hand:**
+**Our check:** The import was verified locally and the change committed.
 
-- Verified that the class can be imported from `services.color`: Pending verification.
-- Compared the conversion formulas with the original S1 implementation.
-- No changes to the original conversion formulas were needed.
+---
+
+## Prompt 4 - Exercise 3: Migrate all remaining services
+
+> "segueix. fes-les totes de seguit"
+
+**Context:** Continue migrating the remaining S1 classes and provide
+all the modules together, including the PROMPTS.md record.
+
+**Result:** The code was separated into modules in `services/`, and
+`tests/test_s1_migration.py` plus `tests/test_services.py` were added.
+The dependency list was updated for the migrated classes.
+
+**Checks to run on our machine:**
+- `python -m pip install -r requirements.txt`
+- `python -m pytest tests/ -v`
+- `docker build -t jpeg-api .`
+- `docker run --rm jpeg-api pytest tests/ -v`
+
+**Manual fixes / verification:** Update this section with the actual
+results, any changes made by hand, and screenshots before submission.

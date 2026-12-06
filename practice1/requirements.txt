@@ -3,3 +3,9 @@ uvicorn==0.55.0
 # needed by FastAPI's TestClient and to run the tests inside Docker
 httpx
 pytest
+
+numpy
+opencv-python-headless
+PyWavelets
+scipy
+pytest-cov
