@@ -1,6 +1,6 @@
 # AI prompts - P1
 
-AI assistant used: Claude (Anthropic).
+AI assistant used: Claude (Anthropic) and ChatGPT (OpenAI).
 For each prompt: what we asked, what the AI produced, and what we had to
 check or fix by hand.
 
@@ -41,3 +41,17 @@ the justification of exercise 5 must be written by us, without AI.
 - Checked that the S1 tests still pass (6 passed).
 - Built both images and checked `/docs` and `ffmpeg -version`.
 - Nothing changed by hand: both images built and worked on the first try.
+
+---
+
+## Prompt 3 - Exercise 3: Migrate S1
+
+> We want to continue exercise 3 of P1, migrating our existing S1 code into the `practice1/services/` folder. Start with the `ColorTranslator` class from `first_seminar.py`. Move it into a separate `color.py` module, keeping the implementation simple, preserving its original behavior, and using English comments. Guide us step by step and explain how to verify that the migrated class works.
+
+**Result:** Created `services/color.py` containing the `ColorTranslator` class with its `rgb_to_yuv()` and `yuv_to_rgb()` methods.
+
+**Our check / what we fixed by hand:**
+
+- Verified that the class can be imported from `services.color`: Pending verification.
+- Compared the conversion formulas with the original S1 implementation.
+- No changes to the original conversion formulas were needed.
