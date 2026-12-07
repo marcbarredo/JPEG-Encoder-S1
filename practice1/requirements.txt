@@ -9,3 +9,6 @@ opencv-python-headless
 PyWavelets
 scipy
 pytest-cov
+
+python-multipart
+Pillow

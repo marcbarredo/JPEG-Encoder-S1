@@ -104,3 +104,20 @@ The original algorithms were preserved, including our manually implemented DCT.
 **Tests:** We ran `python -m pytest tests/ -v` locally and `docker run --rm jpeg-api pytest tests/ -v` inside Docker. Both executions passed all 8 tests (6 S1 migration tests and 2 FastAPI tests).
 
 **Conclusion:** The S1 code is now organized into independent modules that can be reused by the FastAPI endpoints. The migration works both locally and inside Docker.
+
+## Exercise 4 – Four Endpoints
+
+We implemented four FastAPI endpoints using our migrated S1 code:
+
+- `POST /color/rgb-to-yuv`: Converts RGB values to YUV
+- `POST /image/resize`: Resizes an uploaded image and returns a PNG
+- `POST /image/chroma`: Converts an image to JPEG using 4:4:4, 4:2:2 or 4:2:0 chroma subsampling
+- `POST /jpeg/encode`: Compresses an image using Mini-JPEG and returns the estimated size and PSNR
+
+OpenCV and Pillow are used for image processing. FFmpeg container integration will be implemented in exercise 5.
+
+All four endpoints were tested through FastAPI Swagger UI running inside Docker and returned HTTP 200.
+
+The Mini-JPEG endpoint was tested at quality 50, obtaining 40,065 RLE pairs, an estimated size of 160,260 bytes and a PSNR of 34.57 dB.
+
+**Conclusion:** The migrated S1 algorithms are now accessible through a working HTTP API.
