@@ -138,6 +138,12 @@ this file had the prompts of exercise 3 duplicated, and
 **Our check / what we fixed by hand:**
 - Both containers must use the same user ID (1000), otherwise the API
   can't delete the files FFmpeg writes in the shared volume.
+- The first `docker compose up` failed: the FFmpeg container crashed
+  with `ModuleNotFoundError: No module named 'http'`, so the API never
+  started (it waits for FFmpeg to be healthy). The AI had installed
+  `python3-minimal` to keep the image small, but that package doesn't
+  include `http.server`. We changed it to `python3` in
+  `ffmpeg/Dockerfile`.
 - _TODO: result of `docker compose up --build` on our machine._
 
 ---

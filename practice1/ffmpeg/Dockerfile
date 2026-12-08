@@ -4,9 +4,10 @@
 FROM debian:trixie-slim
 
 # --no-install-recommends + deleting the apt lists keeps the image smaller
-# python3-minimal is only for the tiny HTTP server of exercise 5
+# python3 is only for the tiny HTTP server of exercise 5 (python3-minimal
+# is not enough: it has no http.server module)
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends ffmpeg python3-minimal \
+    && apt-get install -y --no-install-recommends ffmpeg python3 \
     && rm -rf /var/lib/apt/lists/*
 
 # Don't run FFmpeg as root. Same UID (1000) as the API user, so both
