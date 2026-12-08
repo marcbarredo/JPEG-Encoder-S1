@@ -19,19 +19,24 @@ import numpy as np
 from PIL import Image
 
 from fastapi import FastAPI, File, Form, HTTPException, UploadFile
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import Response
 from pydantic import BaseModel
 
 # Import our classes from the migrated S1 services
+from services.battle import battle
 from services.color import ColorTranslator
 from services.mini_jpeg import MiniJPEG, calculate_psnr
+
+# Exercise 5: talking to the FFmpeg container
+from app import ffmpeg_client
 
 
 app = FastAPI(
     title="JPEG as a Service",
     description="Our S1 JPEG encoder (color, resize, chroma, mini-JPEG, "
                 "JPEG vs JPEG2000) exposed as an HTTP API.",
-    version="0.2.0",
+    version="0.3.0",
 )
 
 
@@ -257,3 +262,65 @@ async def jpeg_encode(
         "estimated_size_bytes": estimated_size,
         "psnr_db": round(psnr, 2) if math.isfinite(psnr) else None
     }
+
+
+# EXERCISE 5: the API calls the FFmpeg container
+
+@app.get("/ffmpeg/version", tags=["ffmpeg"])
+async def ffmpeg_version():
+    """
+    Ask the FFmpeg container for its version.
+    Quick way to check that both containers can talk.
+    """
+    try:
+        version = await run_in_threadpool(ffmpeg_client.ffmpeg_version)
+    except ffmpeg_client.FFmpegError as error:
+        raise HTTPException(status_code=503, detail=str(error))
+
+    return {"ffmpeg": version}
+
+
+# EXERCISE 6: JPEG vs JPEG2000 battle
+
+# Limits for the target size: below 1 KB not even JPEG2000 can make a
+# useful image, and above 10 MB there is nothing to compress
+MIN_TARGET_SIZE = 1_000
+MAX_TARGET_SIZE = 10 * 1024 * 1024
+
+
+@app.post("/battle", tags=["battle"])
+async def jpeg_battle(
+    file: UploadFile = File(...),
+    target_size: int = Form(15000)
+):
+    """
+    Compress the image with JPEG and JPEG2000 to (at most) the same
+    file size, in bytes, and return the PSNR and SSIM of each codec.
+    The FFmpeg work is done by the FFmpeg container.
+    """
+
+    if not MIN_TARGET_SIZE <= target_size <= MAX_TARGET_SIZE:
+        raise HTTPException(
+            status_code=400,
+            detail=f"target_size must be between {MIN_TARGET_SIZE} "
+                   f"and {MAX_TARGET_SIZE} bytes"
+        )
+
+    image = await load_image(file)
+
+    # Save the input in the shared volume, in a folder only for this request
+    with ffmpeg_client.job_folder() as (job, job_path):
+        # Always re-encode as PNG: FFmpeg only sees a clean, known format
+        cv2.imwrite(f"{job_path}/in.png", image)
+
+        try:
+            # Many FFmpeg calls: run them in a thread so the API can keep
+            # answering other requests meanwhile
+            result = await run_in_threadpool(
+                battle, job, job_path, target_size,
+                ffmpeg_client.run_ffmpeg
+            )
+        except ffmpeg_client.FFmpegError as error:
+            raise HTTPException(status_code=503, detail=str(error))
+
+    return result
