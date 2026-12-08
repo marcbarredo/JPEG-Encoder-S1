@@ -1,0 +1,312 @@
+"""
+EXERCISE 7: tests for every endpoint (FastAPI TestClient).
+
+Run them inside Docker with:
+    docker compose run --rm api pytest
+
+The tests marked "needs the FFmpeg container" talk to the real FFmpeg
+container. Inside docker compose it is always running; on a laptop
+without it they are skipped instead of failing.
+"""
+
+import io
+import os
+import urllib.request
+
+import cv2
+import numpy as np
+import pytest
+from fastapi.testclient import TestClient
+from PIL import Image
+
+from app import ffmpeg_client
+from app.main import app
+from services import battle as battle_service
+
+client = TestClient(app)
+
+
+# Helpers and fixtures
+
+def make_png(width=64, height=48):
+    """Small synthetic test image (gradient + noise), encoded as PNG."""
+    rng = np.random.default_rng(0)
+    x = np.linspace(0, 255, width)
+    y = np.linspace(0, 255, height)[:, None]
+    image = np.zeros((height, width, 3), dtype=np.uint8)
+    image[..., 0] = x
+    image[..., 1] = y
+    image[..., 2] = rng.integers(0, 256, (height, width))
+    return cv2.imencode(".png", image)[1].tobytes()
+
+
+def upload(data=None, name="test.png"):
+    """Build the `files` argument for an image upload."""
+    if data is None:
+        data = make_png()
+    return {"file": (name, data, "image/png")}
+
+
+def ffmpeg_container_running():
+    """True if the FFmpeg container answers its /health endpoint."""
+    try:
+        urllib.request.urlopen(f"{ffmpeg_client.FFMPEG_URL}/health",
+                               timeout=2)
+        return True
+    except OSError:
+        return False
+
+
+needs_ffmpeg = pytest.mark.skipif(
+    not ffmpeg_container_running(),
+    reason="needs the FFmpeg container (run with docker compose)")
+
+
+@pytest.fixture
+def tmp_data_dir(tmp_path, monkeypatch):
+    """Use a temporary folder instead of the shared volume /data."""
+    monkeypatch.setattr(ffmpeg_client, "DATA_DIR", str(tmp_path))
+    return tmp_path
+
+
+# POST /color/rgb-to-yuv
+
+def test_rgb_to_yuv_white():
+    """White has full luma and no color: Y = 255, U = V = 0."""
+    response = client.post("/color/rgb-to-yuv",
+                           json={"r": 255, "g": 255, "b": 255})
+
+    assert response.status_code == 200
+    yuv = response.json()
+    assert yuv["Y"] == pytest.approx(255, abs=0.01)
+    assert yuv["U"] == pytest.approx(0, abs=0.01)
+    assert yuv["V"] == pytest.approx(0, abs=0.01)
+
+
+def test_rgb_to_yuv_out_of_range():
+    response = client.post("/color/rgb-to-yuv",
+                           json={"r": 300, "g": 0, "b": 0})
+    assert response.status_code == 400
+
+
+def test_rgb_to_yuv_missing_field():
+    """Pydantic rejects the request before our code runs."""
+    response = client.post("/color/rgb-to-yuv", json={"r": 10, "g": 20})
+    assert response.status_code == 422
+
+
+# POST /image/resize
+
+def test_resize_returns_png_with_new_size():
+    response = client.post("/image/resize", files=upload(),
+                           data={"width": 32, "height": 24})
+
+    assert response.status_code == 200
+    assert response.headers["content-type"] == "image/png"
+    image = Image.open(io.BytesIO(response.content))
+    assert image.size == (32, 24)
+
+
+@pytest.mark.parametrize("width, height", [(0, 10), (10, -5),
+                                           (5000, 5000)])
+def test_resize_invalid_dimensions(width, height):
+    response = client.post("/image/resize", files=upload(),
+                           data={"width": width, "height": height})
+    assert response.status_code == 400
+
+
+def test_resize_corrupt_image():
+    """Bytes that are not an image must give 400, not a crash."""
+    response = client.post("/image/resize",
+                           files=upload(b"this is not an image"),
+                           data={"width": 10, "height": 10})
+    assert response.status_code == 400
+
+
+def test_resize_empty_file():
+    response = client.post("/image/resize", files=upload(b""),
+                           data={"width": 10, "height": 10})
+    assert response.status_code == 400
+
+
+# POST /image/chroma
+
+# Pillow's code for each subsampling: 0 = 4:4:4, 1 = 4:2:2, 2 = 4:2:0
+@pytest.mark.parametrize("chroma, pillow_code", [("4:4:4", 0),
+                                                 ("4:2:2", 1),
+                                                 ("4:2:0", 2)])
+def test_chroma_subsampling(chroma, pillow_code):
+    """The returned JPEG really uses the chroma format we asked for."""
+    from PIL import JpegImagePlugin
+
+    response = client.post("/image/chroma", files=upload(),
+                           data={"chroma": chroma})
+
+    assert response.status_code == 200
+    assert response.headers["content-type"] == "image/jpeg"
+    assert response.headers["x-chroma-format"] == chroma
+    jpeg = Image.open(io.BytesIO(response.content))
+    assert JpegImagePlugin.get_sampling(jpeg) == pillow_code
+
+
+def test_chroma_invalid_format():
+    response = client.post("/image/chroma", files=upload(),
+                           data={"chroma": "4:1:1"})
+    assert response.status_code == 400
+
+
+# POST /jpeg/encode
+
+def test_jpeg_encode_returns_size_and_psnr():
+    response = client.post("/jpeg/encode", files=upload(),
+                           data={"quality": 50})
+
+    assert response.status_code == 200
+    result = response.json()
+    assert result["image_width"] == 64
+    assert result["image_height"] == 48
+    assert result["blocks"] == (64 // 8) * (48 // 8)
+    assert result["estimated_size_bytes"] == result["rle_pairs"] * 4
+    assert result["psnr_db"] > 20
+
+
+def test_jpeg_encode_more_quality_more_psnr_and_size():
+    """Higher quality factor: better PSNR but a bigger file."""
+    low = client.post("/jpeg/encode", files=upload(),
+                      data={"quality": 10}).json()
+    high = client.post("/jpeg/encode", files=upload(),
+                       data={"quality": 90}).json()
+
+    assert high["psnr_db"] > low["psnr_db"]
+    assert high["rle_pairs"] > low["rle_pairs"]
+
+
+@pytest.mark.parametrize("quality", [0, 101])
+def test_jpeg_encode_invalid_quality(quality):
+    response = client.post("/jpeg/encode", files=upload(),
+                           data={"quality": quality})
+    assert response.status_code == 400
+
+
+# POST /battle (logic tested without FFmpeg)
+
+def fake_runner_for(job_path):
+    """
+    Pretend to be FFmpeg: the output file gets 100000 / q bytes (bigger
+    q = smaller file, like the real encoders) and the metrics are fixed
+    numbers. This checks our binary search without running FFmpeg.
+    """
+    def runner(args):
+        if "-q:v" in args:
+            q = int(args[args.index("-q:v") + 1])
+            name = os.path.basename(args[-1])
+            with open(os.path.join(job_path, name), "wb") as f:
+                f.write(b"x" * (100000 // q))
+            return ""
+        if "psnr" in args:
+            return "PSNR y:30.0 average:31.5 min:31.5 max:31.5"
+        return "SSIM Y:0.9 All:0.95 (13.0)"
+    return runner
+
+
+def test_compress_to_size_finds_best_quality(tmp_path):
+    """Smallest q whose size fits: 100000 / q <= 15000 -> q = 7."""
+    runner = fake_runner_for(tmp_path)
+    q, size, fits = battle_service.compress_to_size(
+        "jpeg", "job", tmp_path, 15000, runner)
+
+    assert (q, size, fits) == (7, 100000 // 7, True)
+
+
+def test_compress_to_size_target_too_small(tmp_path):
+    """Not even the strongest compression fits: report it, don't crash."""
+    runner = fake_runner_for(tmp_path)
+    q, size, fits = battle_service.compress_to_size(
+        "jpeg", "job", tmp_path, 100, runner)
+
+    assert q == 31
+    assert fits is False
+
+
+def test_battle_result_format(tmp_path):
+    runner = fake_runner_for(tmp_path)
+    result = battle_service.battle("job", tmp_path, 15000, runner)
+
+    assert result["target_size_bytes"] == 15000
+    for codec in ("jpeg", "jpeg2000"):
+        assert result[codec]["psnr_db"] == 31.5
+        assert result[codec]["ssim"] == 0.95
+        assert result[codec]["size_bytes"] <= 15000
+    assert result["winner"] == "draw"
+
+
+@pytest.mark.parametrize("target_size", [10, 999999999])
+def test_battle_invalid_target_size(target_size):
+    response = client.post("/battle", files=upload(),
+                           data={"target_size": target_size})
+    assert response.status_code == 400
+
+
+def test_battle_ffmpeg_down(tmp_data_dir, monkeypatch):
+    """If the FFmpeg container fails, answer 503 and clean the job folder."""
+    def broken_runner(args):
+        raise ffmpeg_client.FFmpegError("FFmpeg container not available")
+
+    monkeypatch.setattr(ffmpeg_client, "run_ffmpeg", broken_runner)
+
+    response = client.post("/battle", files=upload(),
+                           data={"target_size": 5000})
+
+    assert response.status_code == 503
+    assert os.listdir(tmp_data_dir) == []
+
+
+# Exercise 5: talking to the FFmpeg container
+
+def test_job_folder_is_deleted(tmp_data_dir):
+    with ffmpeg_client.job_folder() as (job, job_path):
+        assert os.path.isdir(job_path)
+        assert ".." not in job and "/" not in job
+    assert not os.path.exists(job_path)
+
+
+def test_ffmpeg_unreachable(monkeypatch):
+    """Nobody listens on port 1: we must get FFmpegError, not a crash."""
+    monkeypatch.setattr(ffmpeg_client, "FFMPEG_URL", "http://127.0.0.1:1")
+
+    with pytest.raises(ffmpeg_client.FFmpegError):
+        ffmpeg_client.run_ffmpeg(["-version"])
+
+    response = client.get("/ffmpeg/version")
+    assert response.status_code == 503
+
+
+# Integration tests: the real FFmpeg container
+
+@needs_ffmpeg
+def test_ffmpeg_version_from_container():
+    response = client.get("/ffmpeg/version")
+
+    assert response.status_code == 200
+    assert response.json()["ffmpeg"].startswith("ffmpeg version")
+
+
+@needs_ffmpeg
+def test_ffmpeg_error_is_reported():
+    """A missing input file: FFmpeg fails and we get FFmpegError."""
+    with pytest.raises(ffmpeg_client.FFmpegError):
+        ffmpeg_client.run_ffmpeg(["-i", "does_not_exist.png", "out.jpg"])
+
+
+@needs_ffmpeg
+def test_battle_with_real_ffmpeg():
+    image = make_png(256, 192)
+    response = client.post("/battle", files=upload(image),
+                           data={"target_size": 8000})
+
+    assert response.status_code == 200
+    result = response.json()
+    for codec in ("jpeg", "jpeg2000"):
+        assert result[codec]["size_bytes"] > 0
+        assert 0 < result[codec]["ssim"] <= 1
+    assert result["winner"] in ("jpeg", "jpeg2000", "draw")
