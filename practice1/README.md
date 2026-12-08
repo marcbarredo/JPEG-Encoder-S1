@@ -9,15 +9,19 @@ Authors: Marc Barredo (U209162) and Aran Bori (U232829)
 
 ```
 practice1/
-├── app/            # the API (FastAPI)
-│   └── main.py     # GET /health
-├── services/       # our S1 classes (exercise 3)
-├── tests/          # pytest tests for the API
+├── app/
+│   ├── main.py            # the API (FastAPI): all endpoints
+│   └── ffmpeg_client.py   # how the API calls the FFmpeg container (ex. 5)
+├── services/              # our S1 classes (exercise 3)
+├── tests/                 # pytest tests (exercises 3 and 7)
 ├── ffmpeg/
-│   └── Dockerfile  # container that only runs FFmpeg (exercise 2)
-├── Dockerfile      # API container (exercise 1)
+│   ├── Dockerfile         # container that only runs FFmpeg (exercise 2)
+│   └── ffmpeg_server.py   # tiny HTTP server that runs FFmpeg (ex. 5)
+├── Dockerfile             # API container (exercise 1)
+├── docker-compose.yml     # API + FFmpeg together (exercise 5)
+├── pytest.ini             # tests + coverage settings (exercise 7)
 ├── requirements.txt
-└── PROMPTS.md      # AI prompts used in this practice
+└── PROMPTS.md             # AI prompts used in this practice
 ```
 
 ## Exercise 1 - FastAPI + Docker
@@ -121,3 +125,112 @@ All four endpoints were tested through FastAPI Swagger UI running inside Docker 
 The Mini-JPEG endpoint was tested at quality 50, obtaining 40,065 RLE pairs, an estimated size of 160,260 bytes and a PSNR of 34.57 dB.
 
 **Conclusion:** The migrated S1 algorithms are now accessible through a working HTTP API.
+
+
+## Exercise 5 – docker-compose
+
+`docker-compose.yml` starts both containers. The API calls the FFmpeg
+container like this:
+
+1. The API saves the uploaded image in the **shared volume** `/data`,
+   inside a folder with a random name (one per request).
+2. It sends the FFmpeg arguments to a **tiny HTTP server** inside the
+   FFmpeg container (`POST http://ffmpeg:9000/run`, see
+   `ffmpeg/ffmpeg_server.py`).
+3. The server runs FFmpeg and answers when it has finished, so the
+   result is already in `/data`.
+4. The API reads the result and deletes the folder.
+
+Start everything (from `practice1/`):
+
+```bash
+docker compose up --build
+```
+
+Check that both containers talk:
+
+```bash
+curl http://localhost:8000/ffmpeg/version
+# {"ffmpeg":"ffmpeg version 7.1..."}
+```
+
+Some details:
+
+- Port 9000 of the FFmpeg server is **not published**: only the API can
+  reach it, inside the compose network.
+- The server only accepts arguments that stay inside `/data` (no
+  absolute paths, no `..`) and never uses a shell.
+- Both containers run with the same user ID (1000), so both can read and
+  write the files of the shared volume.
+- The API waits until the FFmpeg server is healthy (`healthcheck` +
+  `depends_on`).
+
+**Why we chose this method:**
+
+_TODO: our own paragraph, written without AI._
+
+Screenshot: `screenshots/ex5_compose.png`
+
+## Exercise 6 – POST /battle
+
+Our S1 JPEG vs JPEG2000 battle as a service. Input: an image and a target
+file size in bytes. For each codec the API searches (binary search) the
+best quality whose file is not bigger than the target, and measures PSNR
+and SSIM with FFmpeg. All the FFmpeg work runs in the FFmpeg container.
+
+```bash
+curl -F "file=@../images/original.png" -F "target_size=15000" \
+     http://localhost:8000/battle
+```
+
+```json
+{
+  "target_size_bytes": 15000,
+  "jpeg":     {"q": 16, "size_bytes": 14394, "fits_target": true,
+               "psnr_db": 32.58, "ssim": 0.886},
+  "jpeg2000": {"q": 20, "size_bytes": 14686, "fits_target": true,
+               "psnr_db": 34.31, "ssim": 0.906},
+  "winner": "jpeg2000"
+}
+```
+
+Both codecs use 4:2:0 chroma, like a normal JPEG (see PROMPTS.md, prompt
+7: without it the JPEG was 4:4:4 and the battle was unfair). If even the
+strongest compression is bigger than the target, the result says
+`"fits_target": false`. The winner is decided by SSIM, because it is
+closer to what the eye sees than PSNR.
+
+| Target | JPEG PSNR / SSIM | JPEG2000 PSNR / SSIM | Winner |
+|---:|---|---|---|
+| 8,000 B | 30.10 dB / 0.8198 (9,263 B, doesn't fit) | 31.14 dB / 0.8408 | JPEG2000 |
+| 15,000 B | 32.58 dB / 0.8860 | 34.31 dB / 0.9060 | JPEG2000 |
+| 30,000 B | 36.36 dB / 0.9443 | 38.22 dB / 0.9539 | JPEG2000 |
+
+Screenshot: `screenshots/ex6_battle.png`
+
+## Exercise 7 – Tests
+
+`tests/test_endpoints.py` tests every endpoint with FastAPI's
+`TestClient`: valid inputs and errors (corrupt or empty images, wrong
+sizes, wrong chroma format, wrong quality, FFmpeg container down...).
+
+Run them inside Docker (the FFmpeg container starts automatically):
+
+```bash
+docker compose run --rm api pytest
+```
+
+`pytest.ini` adds `--cov=app --cov=services` and
+`--cov-fail-under=70`, so the coverage table is always printed and the
+run fails if coverage drops under 70%. Our result: 36 tests, 93%
+coverage.
+
+- The binary search of `/battle` is tested with a fake FFmpeg, so it is
+  fast and doesn't need the FFmpeg container.
+- 3 integration tests use the real FFmpeg container; without it (e.g.
+  `pytest` on a laptop) they are skipped instead of failing.
+- `services/resize.py` is the S1 version that calls FFmpeg locally; the
+  API doesn't use it, so it is not covered.
+
+Screenshot: `screenshots/ex7_coverage.png`
+

@@ -45,46 +45,6 @@ the justification of exercise 5 must be written by us, without AI.
 
 ---
 
-## Prompt 3 - Exercise 3: Migrate S1
-
-> Continue migrating our S1 code into `practice1/services/`. First move
-> `ColorTranslator` to `color.py`, preserving its behavior and keeping
-> the code simple, with English comments. Show how to test the import.
-
-**Result:** `services/color.py` was created and imported successfully.
-
-**Our check:** The import was verified locally and the change committed.
-
----
-
-## Prompt 4 - Exercise 3: Migrate all remaining services
-
-> "segueix. fes-les totes de seguit"
-
-**Context:** Continue migrating the remaining S1 classes and provide
-all the modules together, including the PROMPTS.md record.
-
-**Result:** The code was separated into modules in `services/`, and
-`tests/test_s1_migration.py` plus `tests/test_services.py` were added.
-The dependency list was updated for the migrated classes.
-
-**Checks to run on our machine:**
-- `python -m pip install -r requirements.txt`
-- `python -m pytest tests/ -v`
-- `docker build -t jpeg-api .`
-- `docker run --rm jpeg-api pytest tests/ -v`
-
-**Manual fixes / verification:** Update this section with the actual
-results, any changes made by hand, and screenshots before submission.
-
-# AI Prompts – P1
-
-AI assistants used: Claude (Anthropic) and ChatGPT (OpenAI).
-
-This document records the prompts used during the development of P1, the AI-generated solutions, and the changes or verifications performed manually.
-
----
-
 ## Prompt 3 – Exercise 3: Migrating S1
 
 > Refactor our previous S1 implementation into a modular Python architecture suitable for integration with FastAPI. Move the existing classes from `first_seminar.py` into separate modules inside `practice1/services/`: `color.py`, `resize.py`, `zigzag.py`, `dct.py`, `rle.py`, `mini_jpeg.py`, `dwt.py`, and `battle.py`. Preserve the original functionality, including the manually implemented DCT, avoid unnecessary complexity, and maintain clear English comments. Update the imports between modules and provide pytest tests to verify that the migrated algorithms behave correctly. The migration must work both locally and inside Docker.
@@ -141,3 +101,99 @@ This document records the prompts used during the development of P1, the AI-gene
 
 ---
 
+## Prompt 5 – Review of exercises 3 and 4
+
+> My teammate finished exercises 3 and 4 (they are in the repo). Review
+> them: tell us if they are correct or if anything looks wrong. Then help
+> me with exercises 5, 6 and 7, following the assignment slides: tell me
+> what I have to do myself and do the rest.
+
+**Result:** exercises 3 and 4 were correct (8 tests passing, the S1
+tests still passing). Two small clean-ups were suggested and applied:
+this file had the prompts of exercise 3 duplicated, and
+`services/__init__.py` contained a leftover copy of `RLEEncoder`.
+
+---
+
+## Prompt 6 – Exercise 5: docker-compose
+
+> For exercise 5 the communication method is our decision. Propose the
+> options (shared volume as a job queue, or shared volume plus a tiny
+> HTTP server in the FFmpeg container) and implement one with
+> docker-compose, so that the API calls the FFmpeg container. Do NOT
+> write the justification paragraph: we write it ourselves.
+
+**Result:**
+- `ffmpeg/ffmpeg_server.py`: a tiny HTTP server (Python standard
+  library only) in the FFmpeg container. `POST /run` runs FFmpeg with
+  the given arguments inside `/data`.
+- `app/ffmpeg_client.py`: the API writes the input into a random folder
+  of the shared volume, calls the server and deletes the folder at the
+  end.
+- `docker-compose.yml`: both services, the shared volume `shared-data`,
+  a healthcheck, and port 9000 not published outside the compose
+  network.
+- `GET /ffmpeg/version`: quick endpoint to see both containers talking.
+
+**Our check / what we fixed by hand:**
+- Both containers must use the same user ID (1000), otherwise the API
+  can't delete the files FFmpeg writes in the shared volume.
+- _TODO: result of `docker compose up --build` on our machine._
+
+---
+
+## Prompt 7 – Exercise 6: POST /battle
+
+> Turn our S1 JPEG vs JPEG2000 battle (exercise 9) into `POST /battle`:
+> input an image and a target file size, output JSON with the PSNR and
+> SSIM of each codec. FFmpeg must run in the FFmpeg container. Reuse
+> `services/battle.py`.
+
+**Result:** `services/battle.py` now has `compress_to_size()` (binary
+search of the `-q:v` that gives the biggest quality under the target
+size) and `battle()`. The endpoint returns, for each codec, the `q`
+used, the real size, whether it fits the target, PSNR, SSIM and the
+winner (by SSIM).
+
+**What had to be fixed:** the first version gave strange numbers (JPEG
+at q=29 was 14.8 KB, but in S1 the same q gave about 10 KB). The cause:
+our `images/original.png` is really a WebP file in YUV 4:2:0, but the
+API saves the upload as an RGB PNG, and from RGB FFmpeg makes a 4:4:4
+JPEG (no chroma subsampling). We forced `-pix_fmt yuvj420p` (JPEG) and
+`yuv420p` (JPEG2000), so both codecs compete in 4:2:0, like a normal
+JPEG.
+
+**Results with `images/original.png`:**
+
+| Target | JPEG size / PSNR / SSIM | JPEG2000 size / PSNR / SSIM | Winner |
+|---:|---|---|---|
+| 8,000 B | 9,263 B (doesn't fit) / 30.10 dB / 0.8198 | 7,969 B / 31.14 dB / 0.8408 | JPEG2000 |
+| 15,000 B | 14,394 B / 32.58 dB / 0.8860 | 14,686 B / 34.31 dB / 0.9060 | JPEG2000 |
+| 30,000 B | 26,968 B / 36.36 dB / 0.9443 | 28,517 B / 38.22 dB / 0.9539 | JPEG2000 |
+
+At 8 KB not even the strongest JPEG compression (q=31) reaches the
+target, and the API reports it with `"fits_target": false`.
+
+---
+
+## Prompt 8 – Exercise 7: tests
+
+> Generate pytest tests with FastAPI's TestClient for every endpoint
+> (valid input and error cases). They must run inside Docker with
+> `docker compose run api pytest` and reach at least 70% coverage with
+> pytest-cov.
+
+**Result:** `tests/test_endpoints.py` (28 tests) and `pytest.ini`, so
+`pytest` alone measures the coverage of `app/` and `services/` and
+fails under 70%.
+
+- The `/battle` search logic is tested with a fake FFmpeg (the file
+  size depends on `q`), so it runs without the FFmpeg container.
+- Three integration tests use the real FFmpeg container. They are
+  skipped if it is not running (e.g. on a laptop without compose).
+- Locally with the FFmpeg server running: 36 passed, 93% coverage.
+
+**AI test that was wrong and how we fixed it:**
+_TODO: fill in after running the tests in Docker and reviewing them._
+
+---
