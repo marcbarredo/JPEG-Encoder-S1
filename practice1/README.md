@@ -167,7 +167,8 @@ Some details:
 
 **Why we chose this method:**
 
-_TODO: our own paragraph, written without AI._
+We decided to use a shared volume together with a small HTTP server. This will allow us to exchange large files through the shared folder and use HTTP to send commands to FFmpeg and receive its response. 
+Using only the shared volume would be less practical because the API would have to constantly check whether the process has finished and detect possible errors. On the other hand, using only HTTP would mean sending large files through requests, which is less efficient. We also decided not to use Redis or RabbitMQ because they would add more complexity to the project, and we don't think they are necessary for our needs. One disadvantage of our solution is that both containers and the HTTP server need to be working correctly for the whole process to work.
 
 Screenshots: `screenshots/ex5_compose.png` (the API answers with the version
 of the FFmpeg container) and `screenshots/ex5_logs.png` (the API only starts
