@@ -144,7 +144,13 @@ this file had the prompts of exercise 3 duplicated, and
   `python3-minimal` to keep the image small, but that package doesn't
   include `http.server`. We changed it to `python3` in
   `ffmpeg/Dockerfile`.
-- _TODO: result of `docker compose up --build` on our machine._
+- After the fix, `docker compose up --build` works: the FFmpeg container
+  becomes healthy, then the API starts, and `GET /ffmpeg/version`
+  returns `ffmpeg version 7.1.6-0+deb13u1` from the FFmpeg container
+  (screenshots `ex5_compose.png` and `ex5_logs.png`).
+- `POST /battle` with `images/original.png` and `target_size=15000`
+  inside Docker gave exactly the same numbers as in our local test
+  (screenshot `ex6_battle.png`).
 
 ---
 
@@ -200,6 +206,20 @@ fails under 70%.
 - Locally with the FFmpeg server running: 36 passed, 93% coverage.
 
 **AI test that was wrong and how we fixed it:**
-_TODO: fill in after running the tests in Docker and reviewing them._
+In Docker all 36 tests passed (93% coverage, screenshot
+`ex7_coverage.png`), so no test failed. But passing is not the same as
+being right, so we checked if the tests would catch a real bug: we
+broke `compress_to_size()` on purpose so it always used the best quality
+and ignored the target size.
+
+`test_battle_with_real_ffmpeg` **still passed**: the API said that files
+of 32 KB "fit" in a target of 8 KB, and the AI test only checked
+`size_bytes > 0` and that the SSIM was between 0 and 1. It tested that
+the answer had numbers, not the real promise of `/battle`.
+
+**Fix:** the test now checks `fits_target` and that each file is
+between 70% and 100% of the target size. With the broken search it now
+fails (`assert 32605 <= 8000`), and with the correct code all 36 tests
+pass again.
 
 ---

@@ -169,7 +169,9 @@ Some details:
 
 _TODO: our own paragraph, written without AI._
 
-Screenshot: `screenshots/ex5_compose.png`
+Screenshots: `screenshots/ex5_compose.png` (the API answers with the version
+of the FFmpeg container) and `screenshots/ex5_logs.png` (the API only starts
+when the FFmpeg container is healthy).
 
 ## Exercise 6 – POST /battle
 

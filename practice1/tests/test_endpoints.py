@@ -300,13 +300,24 @@ def test_ffmpeg_error_is_reported():
 
 @needs_ffmpeg
 def test_battle_with_real_ffmpeg():
+    """
+    The real promise of /battle: both files fit in the target size and
+    are close to it (we use the best quality that fits).
+
+    Fixed by hand: the AI version only checked size_bytes > 0, so it
+    still passed when we broke the search on purpose (files of 32 KB
+    "fitting" in 8 KB).
+    """
     image = make_png(256, 192)
+    target = 8000
     response = client.post("/battle", files=upload(image),
-                           data={"target_size": 8000})
+                           data={"target_size": target})
 
     assert response.status_code == 200
     result = response.json()
     for codec in ("jpeg", "jpeg2000"):
-        assert result[codec]["size_bytes"] > 0
+        assert result[codec]["fits_target"] is True
+        # Not bigger than the target, and not absurdly smaller either
+        assert target * 0.7 <= result[codec]["size_bytes"] <= target
         assert 0 < result[codec]["ssim"] <= 1
     assert result["winner"] in ("jpeg", "jpeg2000", "draw")
