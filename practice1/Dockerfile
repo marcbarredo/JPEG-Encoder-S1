@@ -13,13 +13,18 @@ WORKDIR /code
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
+# Don't run the API as root. UID 1000 = same user as the FFmpeg container,
+# so both can read/write the shared volume /data (exercise 5).
+# /code is ours too, so pytest can write its coverage file (exercise 7)
+RUN useradd --create-home --uid 1000 appuser \
+    && mkdir /data && chown appuser /data /code
+
 # Our code
 COPY app/ app/
 COPY services/ services/
 COPY tests/ tests/
+COPY pytest.ini .
 
-# Don't run the API as root
-RUN useradd --create-home appuser
 USER appuser
 
 EXPOSE 8000

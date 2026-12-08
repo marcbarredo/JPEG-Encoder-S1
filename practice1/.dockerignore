@@ -5,3 +5,4 @@ __pycache__/
 .git/
 ffmpeg/
 *.md
+docker-compose.yml

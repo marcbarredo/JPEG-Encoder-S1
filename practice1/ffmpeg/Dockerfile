@@ -4,18 +4,25 @@
 FROM debian:trixie-slim
 
 # --no-install-recommends + deleting the apt lists keeps the image smaller
+# python3-minimal is only for the tiny HTTP server of exercise 5
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends ffmpeg \
+    && apt-get install -y --no-install-recommends ffmpeg python3-minimal \
     && rm -rf /var/lib/apt/lists/*
 
-# Don't run FFmpeg as root
-RUN useradd --create-home ffmpeguser
+# Don't run FFmpeg as root. Same UID (1000) as the API user, so both
+# containers can read and write the files of the shared volume
+RUN useradd --create-home --uid 1000 ffmpeguser \
+    && mkdir /data && chown ffmpeguser /data
+
+COPY ffmpeg_server.py /app/ffmpeg_server.py
+
 USER ffmpeguser
 
-# Folder where the images to process will be (shared volume in exercise 5)
+# Folder with the images to process (shared volume in exercise 5)
 WORKDIR /data
 
 # The container behaves like the ffmpeg command:
 #   docker run --rm p1-ffmpeg -version
+# In docker-compose the entrypoint is changed to the HTTP server (exercise 5)
 ENTRYPOINT ["ffmpeg"]
 CMD ["-version"]

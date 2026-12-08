@@ -1,0 +1,40 @@
+# EXERCISE 5: launch the API and the FFmpeg container together
+#
+#   docker compose up --build        -> start both
+#   docker compose run --rm api pytest   -> run the tests (exercise 7)
+
+services:
+
+  api:
+    build: .
+    ports:
+      - "8000:8000"          # the only port open to the outside
+    environment:
+      FFMPEG_URL: http://ffmpeg:9000   # "ffmpeg" = service name below
+      DATA_DIR: /data
+    volumes:
+      - shared-data:/data    # same volume as the FFmpeg container
+    depends_on:
+      ffmpeg:
+        condition: service_healthy   # wait until the server answers
+
+  ffmpeg:
+    build: ./ffmpeg
+    # Same image as exercise 2, but running the tiny HTTP server
+    entrypoint: ["python3", "/app/ffmpeg_server.py"]
+    environment:
+      DATA_DIR: /data
+      PORT: "9000"
+    volumes:
+      - shared-data:/data
+    # No "ports": port 9000 is only reachable inside the compose network,
+    # so only the API can ask it to run FFmpeg
+    healthcheck:
+      test: ["CMD", "python3", "-c",
+             "import urllib.request; urllib.request.urlopen('http://localhost:9000/health')"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+
+volumes:
+  shared-data:
