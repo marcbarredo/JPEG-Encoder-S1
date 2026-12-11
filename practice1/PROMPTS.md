@@ -226,6 +226,12 @@ pass again.
 
 ## Prompt 9 – Exercise 8: README and architecture
 
+**Actual prompt**
+
+```text
+Ara fes l’exercici 8. Actualitza el README de practice1 en anglès amb el diagrama Mermaid, les instruccions de Docker Compose i tests, i exemples curl verificats per a tots els endpoints. Respecta el paràgraf de l’exercici 5. Actualitza tambe el fitxer Prompts.md amb el promt que creus que t haura de fer per implementar el exercici 8 que no tingui mes de 3 linies.
+```
+
 **Suggested prompt**
 
 > Update the P1 README in English with a Mermaid diagram that matches the code.
@@ -250,5 +256,19 @@ Ara fes l’exercici 9. Revisa els Dockerfiles i el Compose, mesura la mida de l
 **AI contribution:** Reviewed and updated the Dockerfiles and Compose, measured
 both images before and after the changes, and recorded the decisions and
 verification in [AI_REVIEW.md](AI_REVIEW.md).
+
+**Manual verification and corrections:** Pending student review.
+
+---
+
+## Prompt 11 – Exercise 10: API robustness testing
+
+```text
+Ara fes l’exercici 10. Prova l’API amb fitxers grans, imatges corruptes, paràmetres invàlids i peticions concurrents. Corregeix els problemes confirmats, passa els tests i documenta els resultats a AI_ATTACKS.md i el prompt a PROMPTS.md.
+```
+
+**AI contribution:** Tested the local Compose stack, fixed the observed
+problems and added regression tests. The before-and-after observations are
+recorded in [AI_ATTACKS.md](AI_ATTACKS.md).
 
 **Manual verification and corrections:** Pending student review.
