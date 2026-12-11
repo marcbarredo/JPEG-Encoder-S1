@@ -5,6 +5,85 @@ This folder continues the S1 repo: the S1 code is still in the repo root.
 
 Authors: Marc Barredo (U209162) and Aran Bori (U232829)
 
+## Run with Docker Compose
+
+Start Docker Desktop (or Docker Engine with the Compose plugin). Run these
+commands from the root of the cloned repository.
+
+```bash
+cd practice1
+docker compose up --build -d --wait
+```
+
+Open [Swagger UI](http://localhost:8000/docs) to try the API. Run the
+[curl examples](#api-examples) and the [tests](#exercise-7--tests) from
+`practice1/`. When finished, stop and remove the containers with
+`docker compose down`.
+
+## Architecture
+
+```mermaid
+flowchart LR
+    Client["Client (curl or browser)"]
+    subgraph Compose["Docker Compose"]
+        subgraph API["api container"]
+            FastAPI["FastAPI / Uvicorn"]
+            Local["S1 modules, OpenCV and Pillow"]
+            FastAPI -->|"RGB to YUV, resize, chroma and Mini-JPEG"| Local
+        end
+        subgraph Worker["ffmpeg container"]
+            WorkerHTTP["Internal Python HTTP server"]
+            FFmpeg["FFmpeg process"]
+            WorkerHTTP -->|"Runs command"| FFmpeg
+        end
+        Data[("shared-data volume mounted at /data")]
+        FastAPI <-->|"HTTP POST /run at ffmpeg:9000 for /battle and /ffmpeg/version"| WorkerHTTP
+        FastAPI <-->|"Writes input PNG and reads encoded file sizes"| Data
+        FFmpeg <-->|"Reads input and writes JPEG / JPEG2000 files"| Data
+    end
+    Client <-->|"HTTP on localhost:8000"| FastAPI
+```
+
+Compose publishes API port 8000 and waits for the FFmpeg server's internal
+health check before starting the API. Each `/battle` request uses its own
+subdirectory in `/data`, which the API removes when the request ends.
+
+## API examples
+
+Run these commands from `practice1/` while Compose is running. On Windows
+PowerShell, use `curl.exe` in place of `curl`. The upload examples use
+`../images/original.png` from the repository.
+
+| Method and path | Request | Response |
+|---|---|---|
+| `GET /health` | None | JSON with `status: ok` |
+| `GET /ffmpeg/version` | None | JSON with the version reported by the FFmpeg container |
+| `POST /color/rgb-to-yuv` | JSON integers `r`, `g`, `b` from 0 to 255 | JSON with `Y`, `U` and `V` |
+| `POST /image/resize` | Multipart `file`, `width` and `height` | Resized PNG |
+| `POST /image/chroma` | Multipart `file` and optional `chroma` (`4:4:4`, `4:2:2` or `4:2:0`, the default) | JPEG with the requested chroma subsampling |
+| `POST /jpeg/encode` | Multipart `file` and optional `quality` from 1 to 100 (default 50) | JSON with the estimated Mini-JPEG size and PSNR |
+| `POST /battle` | Multipart `file` and optional `target_size` in bytes (1,000 to 10,485,760, default 15,000) | JSON with actual size, PSNR, SSIM and whether each codec fits the target |
+
+```bash
+curl --fail-with-body --silent --show-error http://localhost:8000/health
+curl --fail-with-body --silent --show-error http://localhost:8000/ffmpeg/version
+echo '{"r":255,"g":0,"b":0}' | curl --fail-with-body --silent --show-error -H 'Content-Type: application/json' --data-binary '@-' http://localhost:8000/color/rgb-to-yuv
+curl --fail-with-body --silent --show-error -F 'file=@../images/original.png' -F 'width=320' -F 'height=180' -o resized.png http://localhost:8000/image/resize
+curl --fail-with-body --silent --show-error -F 'file=@../images/original.png' -F 'chroma=4:2:2' -o chroma.jpg http://localhost:8000/image/chroma
+curl --fail-with-body --silent --show-error -F 'file=@../images/original.png' -F 'quality=50' http://localhost:8000/jpeg/encode
+curl --fail-with-body --silent --show-error -F 'file=@../images/original.png' -F 'target_size=15000' http://localhost:8000/battle
+```
+
+FastAPI also serves Swagger UI, ReDoc and the OpenAPI schema. The OAuth2
+redirect is a Swagger UI helper page.
+
+```bash
+curl --fail-with-body --silent --show-error -o swagger.html http://localhost:8000/docs
+curl --fail-with-body --silent --show-error -o redoc.html http://localhost:8000/redoc
+curl --fail-with-body --silent --show-error -o openapi.json http://localhost:8000/openapi.json
+curl --fail-with-body --silent --show-error -o oauth2-redirect.html http://localhost:8000/docs/oauth2-redirect
+```
+
 ## Structure
 
 ```
@@ -28,24 +107,12 @@ practice1/
 
 The API has a `GET /health` endpoint that returns `{"status": "ok"}`.
 
-Build and run it (from the `practice1/` folder):
+To run the API container by itself, use these commands from `practice1/`.
+Use Compose for endpoints that call FFmpeg.
 
 ```bash
 docker build -t p1-api .
 docker run --rm -p 8000:8000 p1-api
-```
-
-Then open http://localhost:8000/docs, or:
-
-```bash
-curl http://localhost:8000/health
-# {"status":"ok"}
-```
-
-Run the tests inside the container:
-
-```bash
-docker run --rm p1-api pytest -q
 ```
 
 Some decisions in the Dockerfile:
@@ -118,7 +185,8 @@ We implemented four FastAPI endpoints using our migrated S1 code:
 - `POST /image/chroma`: Converts an image to JPEG using 4:4:4, 4:2:2 or 4:2:0 chroma subsampling
 - `POST /jpeg/encode`: Compresses an image using Mini-JPEG and returns the estimated size and PSNR
 
-OpenCV and Pillow are used for image processing. FFmpeg container integration will be implemented in exercise 5.
+OpenCV handles resizing and Pillow writes the subsampled JPEG inside the API.
+The FFmpeg container handles `/battle` and `/ffmpeg/version`.
 
 All four endpoints were tested through FastAPI Swagger UI running inside Docker and returned HTTP 200.
 
@@ -141,25 +209,14 @@ container like this:
    result is already in `/data`.
 4. The API reads the result and deletes the folder.
 
-Start everything (from `practice1/`):
-
-```bash
-docker compose up --build
-```
-
-Check that both containers talk:
-
-```bash
-curl http://localhost:8000/ffmpeg/version
-# {"ffmpeg":"ffmpeg version 7.1..."}
-```
+Use [the Compose instructions](#run-with-docker-compose) to start both
+containers and the `/ffmpeg/version` example to verify communication.
 
 Some details:
 
-- Port 9000 of the FFmpeg server is **not published**: only the API can
-  reach it, inside the compose network.
-- The server only accepts arguments that stay inside `/data` (no
-  absolute paths, no `..`) and never uses a shell.
+- Port 9000 of the FFmpeg server is available on the Compose network.
+- The server rejects arguments that start with `/` or contain `..` and
+  runs FFmpeg with `/data` as its working directory, without a shell.
 - Both containers run with the same user ID (1000), so both can read and
   write the files of the shared volume.
 - The API waits until the FFmpeg server is healthy (`healthcheck` +
@@ -181,10 +238,7 @@ file size in bytes. For each codec the API searches (binary search) the
 best quality whose file is not bigger than the target, and measures PSNR
 and SSIM with FFmpeg. All the FFmpeg work runs in the FFmpeg container.
 
-```bash
-curl -F "file=@../images/original.png" -F "target_size=15000" \
-     http://localhost:8000/battle
-```
+The 15,000-byte request above returns a response like this.
 
 ```json
 {
@@ -217,10 +271,11 @@ Screenshot: `screenshots/ex6_battle.png`
 `TestClient`: valid inputs and errors (corrupt or empty images, wrong
 sizes, wrong chroma format, wrong quality, FFmpeg container down...).
 
-Run them inside Docker (the FFmpeg container starts automatically):
+From `practice1/`, build the images and run the test suite. Compose starts
+FFmpeg automatically if needed.
 
 ```bash
-docker compose run --rm api pytest
+docker compose run --rm --build api pytest
 ```
 
 `pytest.ini` adds `--cov=app --cov=services` and

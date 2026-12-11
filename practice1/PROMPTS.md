@@ -223,3 +223,18 @@ fails (`assert 32605 <= 8000`), and with the correct code all 36 tests
 pass again.
 
 ---
+
+## Prompt 9 – Exercise 8: README and architecture
+
+**Suggested prompt**
+
+> Update the P1 README in English with a Mermaid diagram that matches the code.
+> Document Docker Compose startup and tests, and verify curl examples for every endpoint.
+> Preserve our exercise 5 justification word for word.
+
+**AI contribution and verification:** Updated the README and checked the
+diagram against the API, FFmpeg server and Compose configuration. Ran all
+11 curl examples against the Compose stack and checked the output images and
+OpenAPI schema. All 36 tests passed with 92.77% coverage.
+
+**Manual verification and corrections:** Pending student review.
