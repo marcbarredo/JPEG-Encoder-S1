@@ -9,21 +9,23 @@ container. Inside docker compose it is always running; on a laptop
 without it they are skipped instead of failing.
 """
 
+import asyncio
 import io
 import os
+import threading
 import urllib.request
 
 import cv2
+import httpx
 import numpy as np
 import pytest
 from fastapi.testclient import TestClient
 from PIL import Image
 
-from app import ffmpeg_client
-from app.main import app
+from app import ffmpeg_client, main
 from services import battle as battle_service
 
-client = TestClient(app)
+client = TestClient(main.app)
 
 
 # Helpers and fixtures
@@ -129,6 +131,42 @@ def test_resize_empty_file():
     assert response.status_code == 400
 
 
+def test_resize_rejects_file_over_upload_limit(monkeypatch):
+    image = make_png()
+    monkeypatch.setattr(main, "MAX_UPLOAD_BYTES", len(image) - 1)
+
+    response = client.post("/image/resize", files=upload(image),
+                           data={"width": 10, "height": 10})
+
+    assert response.status_code == 400
+    assert "10 MiB" in response.json()["detail"]
+
+
+def test_resize_rejects_request_over_body_limit():
+    response = client.post(
+        "/image/resize",
+        files=upload(b"\0" * main.MAX_REQUEST_BYTES),
+        data={"width": 10, "height": 10},
+    )
+
+    assert response.status_code == 413
+
+
+def test_resize_checks_oversized_png_before_decoding(monkeypatch):
+    image = io.BytesIO()
+    Image.new("RGB", (2001, 2000)).save(image, format="PNG")
+
+    def unexpected_decode(*args):
+        pytest.fail("The oversized PNG reached the decoder")
+
+    monkeypatch.setattr(cv2, "imdecode", unexpected_decode)
+    response = client.post("/image/resize", files=upload(image.getvalue()),
+                           data={"width": 10, "height": 10})
+
+    assert response.status_code == 400
+    assert response.json()["detail"] == "Image dimensions are too large"
+
+
 # POST /image/chroma
 
 # Pillow's code for each subsampling: 0 = 4:4:4, 1 = 4:2:2, 2 = 4:2:0
@@ -188,6 +226,38 @@ def test_jpeg_encode_invalid_quality(quality):
     assert response.status_code == 400
 
 
+def test_health_responds_while_mini_jpeg_is_encoding(monkeypatch):
+    started = threading.Event()
+    release = threading.Event()
+    encode = main.MiniJPEG.encode
+
+    def paused_encode(codec, image, quality):
+        started.set()
+        assert release.wait(timeout=5), "Encoding did not leave the event loop free"
+        return encode(codec, image, quality)
+
+    monkeypatch.setattr(main.MiniJPEG, "encode", paused_encode)
+
+    async def check_requests():
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=main.app), base_url="http://test",
+        ) as async_client:
+            encoding = asyncio.create_task(
+                async_client.post("/jpeg/encode", files=upload())
+            )
+            try:
+                assert await asyncio.to_thread(started.wait, 5)
+                response = await asyncio.wait_for(async_client.get("/health"), 2)
+                assert response.json() == {"status": "ok"}
+                assert not encoding.done()
+            finally:
+                release.set()
+                encoded_response = await encoding
+            assert encoded_response.status_code == 200
+
+    asyncio.run(check_requests())
+
+
 # POST /battle (logic tested without FFmpeg)
 
 def fake_runner_for(job_path):
@@ -245,6 +315,15 @@ def test_battle_invalid_target_size(target_size):
     response = client.post("/battle", files=upload(),
                            data={"target_size": target_size})
     assert response.status_code == 400
+
+
+@pytest.mark.parametrize("width, height", [(8, 8), (14, 32), (32, 14)])
+def test_battle_rejects_images_too_small_for_ssim(width, height, tmp_data_dir):
+    response = client.post("/battle", files=upload(make_png(width, height)))
+
+    assert response.status_code == 400
+    assert "at least 15 pixels" in response.json()["detail"]
+    assert not list(tmp_data_dir.iterdir())
 
 
 def test_battle_ffmpeg_down(tmp_data_dir, monkeypatch):
@@ -321,3 +400,12 @@ def test_battle_with_real_ffmpeg():
         assert target * 0.7 <= result[codec]["size_bytes"] <= target
         assert 0 < result[codec]["ssim"] <= 1
     assert result["winner"] in ("jpeg", "jpeg2000", "draw")
+
+
+@needs_ffmpeg
+def test_battle_accepts_minimum_dimensions():
+    response = client.post("/battle", files=upload(make_png(15, 15)))
+
+    assert response.status_code == 200
+    result = response.json()
+    assert all(0 <= result[codec]["ssim"] <= 1 for codec in ("jpeg", "jpeg2000"))

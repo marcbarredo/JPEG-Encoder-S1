@@ -55,6 +55,11 @@ Run these commands from `practice1/` while Compose is running. On Windows
 PowerShell, use `curl.exe` in place of `curl`. The upload examples use
 `../images/original.png` from the repository.
 
+Uploads accept an image file up to 10 MiB and 4,000,000 pixels. The
+entire HTTP request has an 11 MiB limit, including multipart fields.
+`/battle` requires both dimensions to be at least 15 pixels so FFmpeg
+can measure SSIM in each 4:2:0 channel.
+
 | Method and path | Request | Response |
 |---|---|---|
 | `GET /health` | None | JSON with `status: ok` |
@@ -281,15 +286,15 @@ docker compose run --rm --build api pytest
 
 `pytest.ini` adds `--cov=app --cov=services` and
 `--cov-fail-under=70`, so the coverage table is always printed and the
-run fails if coverage drops under 70%. Our result: 36 tests, 93%
-coverage.
+run fails if coverage drops under 70%. After the exercise 10 regressions,
+44 tests passed with 92.56% coverage.
 
 - The binary search of `/battle` is tested with a fake FFmpeg, so it is
   fast and doesn't need the FFmpeg container.
-- 3 integration tests use the real FFmpeg container; without it (e.g.
+- 4 integration tests use the real FFmpeg container; without it (e.g.
   `pytest` on a laptop) they are skipped instead of failing.
 - `services/resize.py` is the S1 version that calls FFmpeg locally; the
   API doesn't use it, so it is not covered.
 
-Screenshot: `screenshots/ex7_coverage.png`
+Exercise 7 screenshot: `screenshots/ex7_coverage.png`
 

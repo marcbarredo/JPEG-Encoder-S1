@@ -32,11 +32,17 @@ from services.mini_jpeg import MiniJPEG, calculate_psnr
 from app import ffmpeg_client
 
 
+MAX_UPLOAD_BYTES = 10 * 1024 * 1024
+MAX_REQUEST_BYTES = MAX_UPLOAD_BYTES + 1024 * 1024  # Allow space for multipart fields.
+MAX_IMAGE_PIXELS = 4_000_000
+
+
 app = FastAPI(
     title="JPEG as a Service",
     description="Our S1 JPEG encoder (color, resize, chroma, mini-JPEG, "
                 "JPEG vs JPEG2000) exposed as an HTTP API.",
     version="0.3.0",
+    max_body_size=MAX_REQUEST_BYTES,
 )
 
 
@@ -56,20 +62,30 @@ class RGBInput(BaseModel):
     b: int
 
 
-async def load_image(file, grayscale=False):
+def load_image(file: UploadFile, grayscale=False):
     """
     Load an uploaded image and check that it is valid.
     """
 
-    # Read the uploaded file
-    data = await file.read()
+    # Read one extra byte to distinguish an upload at the limit from a larger one.
+    data = file.file.read(MAX_UPLOAD_BYTES + 1)
 
-    # Limit the uploaded file size to 10 MB
-    if not data or len(data) > 10 * 1024 * 1024:
+    if not data or len(data) > MAX_UPLOAD_BYTES:
         raise HTTPException(
             status_code=400,
-            detail="Image must be between 1 byte and 10 MB"
+            detail="Image must be between 1 byte and 10 MiB"
         )
+
+    # Pillow reads the dimensions without decoding the pixels for common formats.
+    # Keep OpenCV as the decoder, including formats Pillow does not recognize.
+    try:
+        with Image.open(io.BytesIO(data)) as header:
+            if header.width * header.height > MAX_IMAGE_PIXELS:
+                raise HTTPException(400, "Image dimensions are too large")
+    except Image.DecompressionBombError:
+        raise HTTPException(400, "Image dimensions are too large")
+    except OSError:
+        pass
 
     # Convert the uploaded bytes into an image
     array = np.frombuffer(data, dtype=np.uint8)
@@ -79,7 +95,10 @@ async def load_image(file, grayscale=False):
     else:
         flag = cv2.IMREAD_COLOR
 
-    image = cv2.imdecode(array, flag)
+    try:
+        image = cv2.imdecode(array, flag)
+    except cv2.error:
+        raise HTTPException(400, "Invalid image")
 
     if image is None:
         raise HTTPException(
@@ -88,7 +107,7 @@ async def load_image(file, grayscale=False):
         )
 
     # Avoid processing excessively large images
-    if image.shape[0] * image.shape[1] > 4_000_000:
+    if image.shape[0] * image.shape[1] > MAX_IMAGE_PIXELS:
         raise HTTPException(
             status_code=400,
             detail="Image dimensions are too large"
@@ -127,7 +146,7 @@ def rgb_to_yuv(color: RGBInput):
 
 # ENDPOINT 2: Resize image
 @app.post("/image/resize", tags=["image"])
-async def resize_image(
+def resize_image(
     file: UploadFile = File(...),
     width: int = Form(...),
     height: int = Form(...)
@@ -137,14 +156,14 @@ async def resize_image(
     """
 
     # Validate the output dimensions
-    if width <= 0 or height <= 0 or width * height > 4_000_000:
+    if width <= 0 or height <= 0 or width * height > MAX_IMAGE_PIXELS:
         raise HTTPException(
             status_code=400,
             detail="Invalid output dimensions"
         )
 
     # Load the uploaded image
-    image = await load_image(file)
+    image = load_image(file)
 
     # Resize using bicubic interpolation
     resized = cv2.resize(
@@ -170,7 +189,7 @@ async def resize_image(
 
 # ENDPOINT 3: Chroma subsampling
 @app.post("/image/chroma", tags=["image"])
-async def chroma_subsampling(
+def chroma_subsampling(
     file: UploadFile = File(...),
     chroma: str = Form("4:2:0")
 ):
@@ -193,7 +212,7 @@ async def chroma_subsampling(
         )
 
     # Load image and convert BGR into RGB
-    image = await load_image(file)
+    image = load_image(file)
     rgb = cv2.cvtColor(image, cv2.COLOR_BGR2RGB)
 
     # Convert the image to Pillow format
@@ -218,7 +237,7 @@ async def chroma_subsampling(
 
 # ENDPOINT 4: Mini-JPEG compression
 @app.post("/jpeg/encode", tags=["jpeg"])
-async def jpeg_encode(
+def jpeg_encode(
     file: UploadFile = File(...),
     quality: int = Form(50)
 ):
@@ -235,7 +254,7 @@ async def jpeg_encode(
         )
 
     # Load the image in grayscale
-    image = await load_image(file, grayscale=True)
+    image = load_image(file, grayscale=True)
 
     # Create our Mini-JPEG encoder
     codec = MiniJPEG()
@@ -286,10 +305,13 @@ async def ffmpeg_version():
 # useful image, and above 10 MB there is nothing to compress
 MIN_TARGET_SIZE = 1_000
 MAX_TARGET_SIZE = 10 * 1024 * 1024
+# SSIM needs an 8x8 window in each plane. A 15-pixel edge gives
+# 8 samples after rounding up the 4:2:0 chroma dimensions.
+MIN_BATTLE_EDGE = 15
 
 
 @app.post("/battle", tags=["battle"])
-async def jpeg_battle(
+def jpeg_battle(
     file: UploadFile = File(...),
     target_size: int = Form(15000)
 ):
@@ -306,7 +328,12 @@ async def jpeg_battle(
                    f"and {MAX_TARGET_SIZE} bytes"
         )
 
-    image = await load_image(file)
+    image = load_image(file)
+    if min(image.shape[:2]) < MIN_BATTLE_EDGE:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Battle images must be at least {MIN_BATTLE_EDGE} pixels wide and high"
+        )
 
     # Save the input in the shared volume, in a folder only for this request
     with ffmpeg_client.job_folder() as (job, job_path):
@@ -314,12 +341,7 @@ async def jpeg_battle(
         cv2.imwrite(f"{job_path}/in.png", image)
 
         try:
-            # Many FFmpeg calls: run them in a thread so the API can keep
-            # answering other requests meanwhile
-            result = await run_in_threadpool(
-                battle, job, job_path, target_size,
-                ffmpeg_client.run_ffmpeg
-            )
+            result = battle(job, job_path, target_size, ffmpeg_client.run_ffmpeg)
         except ffmpeg_client.FFmpegError as error:
             raise HTTPException(status_code=503, detail=str(error))
 
