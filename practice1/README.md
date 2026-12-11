@@ -45,7 +45,8 @@ flowchart LR
 ```
 
 Compose publishes API port 8000 and waits for the FFmpeg server's internal
-health check before starting the API. Each `/battle` request uses its own
+health check before starting the API. The API has its own `/health` check,
+which Compose uses with `--wait`. Each `/battle` request uses its own
 subdirectory in `/data`, which the API removes when the request ends.
 
 ## API examples

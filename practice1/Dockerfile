@@ -11,7 +11,7 @@ WORKDIR /code
 # Install the dependencies first, so Docker can reuse this layer
 # while we only change our code
 COPY requirements.txt .
-RUN pip install --no-cache-dir -r requirements.txt
+RUN python -m pip install --no-cache-dir --no-compile -r requirements.txt
 
 # Don't run the API as root. UID 1000 = same user as the FFmpeg container,
 # so both can read/write the shared volume /data (exercise 5).
@@ -28,6 +28,9 @@ COPY pytest.ini .
 USER appuser
 
 EXPOSE 8000
+
+HEALTHCHECK --interval=5s --timeout=3s --start-period=10s --retries=5 \
+    CMD ["python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=2).close()"]
 
 # 0.0.0.0 so the API is reachable from outside the container
 CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]

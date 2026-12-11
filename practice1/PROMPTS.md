@@ -238,3 +238,17 @@ diagram against the API, FFmpeg server and Compose configuration. Ran all
 OpenAPI schema. All 36 tests passed with 92.77% coverage.
 
 **Manual verification and corrections:** Pending student review.
+
+---
+
+## Prompt 10 – Exercise 9: Docker infrastructure review
+
+```text
+Ara fes l’exercici 9. Revisa els Dockerfiles i el Compose, mesura la mida de les dues imatges abans i després, aplica les millores justificades i torna a passar els tests. Documenta els resultats a AI_REVIEW\.md i afegeix el prompt a PROMPTS.md.
+```
+
+**AI contribution:** Reviewed and updated the Dockerfiles and Compose, measured
+both images before and after the changes, and recorded the decisions and
+verification in [AI_REVIEW.md](AI_REVIEW.md).
+
+**Manual verification and corrections:** Pending student review.

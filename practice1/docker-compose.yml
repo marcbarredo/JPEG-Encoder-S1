@@ -7,6 +7,8 @@ services:
 
   api:
     build: .
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
     ports:
       - "8000:8000"          # the only port open to the outside
     environment:
@@ -20,6 +22,9 @@ services:
 
   ffmpeg:
     build: ./ffmpeg
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    init: true
     # Same image as exercise 2, but running the tiny HTTP server
     entrypoint: ["python3", "/app/ffmpeg_server.py"]
     environment:
@@ -27,8 +32,7 @@ services:
       PORT: "9000"
     volumes:
       - shared-data:/data
-    # No "ports": port 9000 is only reachable inside the compose network,
-    # so only the API can ask it to run FFmpeg
+    # Port 9000 is available on the Compose network.
     healthcheck:
       test: ["CMD", "python3", "-c",
              "import urllib.request; urllib.request.urlopen('http://localhost:9000/health')"]
