@@ -70,6 +70,9 @@ can measure SSIM in each 4:2:0 channel.
 | `POST /video/chroma` | Multipart MP4 `file` and optional `chroma` (`4:4:4`, `4:2:2` or `4:2:0`, the default) | H.264 MP4 with the requested chroma subsampling |
 | `POST /video/info` | Multipart MP4 `file` | JSON metadata for the first video stream and the MP4 container |
 | `POST /video/package` | Multipart MP4 `file` with at least 20 seconds of video and an audio track | 20-second MP4 with H.264 video, AAC mono, MP3 stereo, and AC3 stereo |
+| `POST /video/tracks` | Multipart MP4 `file` | JSON track count and the index, type, and codec of each track |
+| `POST /video/motion-vectors` | Multipart H.264 MP4 `file` | MP4 with macroblock boundaries and motion vectors overlaid |
+| `POST /video/histogram` | Multipart MP4 `file` | MP4 with a per-frame YUV histogram in the upper right |
 | `POST /image/chroma` | Multipart `file` and optional `chroma` (`4:4:4`, `4:2:2` or `4:2:0`, the default) | JPEG with the requested chroma subsampling |
 | `POST /jpeg/encode` | Multipart `file` and optional `quality` from 1 to 100 (default 50) | JSON with the estimated Mini-JPEG size and PSNR |
 | `POST /battle` | Multipart `file` and optional `target_size` in bytes (1,000 to 10,485,760, default 15,000) | JSON with actual size, PSNR, SSIM and whether each codec fits the target |
@@ -165,6 +168,37 @@ stereo at 96 kb/s and AC3 stereo at 192 kb/s.
 ```bash
 curl --fail --show-error -F 'file=@bbb-source.mp4;type=video/mp4' -o bbb-packaged.mp4 http://localhost:8000/video/package
 ffprobe -v error -show_entries stream=index,codec_type,codec_name,channels,bit_rate:format=duration -of json bbb-packaged.mp4
+```
+
+## Count MP4 tracks
+
+`POST /video/tracks` accepts an MP4 up to 10 MiB. It returns
+`track_count` and a `tracks` list. Each entry contains the ffprobe
+`index`, `codec_type`, and `codec_name`. A type or codec that ffprobe
+cannot identify is returned as `unknown`.
+
+```bash
+curl --fail --show-error -F 'file=@bbb-packaged.mp4;type=video/mp4' http://localhost:8000/video/tracks
+```
+
+## Visualize macroblocks and motion vectors
+
+`POST /video/motion-vectors` accepts an H.264 MP4 up to 10 MiB. FFmpeg
+draws macroblock boundaries and P- and B-frame motion vectors from the
+input decoder on the video. The worker copies the input audio tracks.
+
+```bash
+curl --fail --show-error -F 'file=@bbb-packaged.mp4;type=video/mp4' -o macroblocks-motion.mp4 http://localhost:8000/video/motion-vectors
+```
+
+## Overlay a YUV histogram
+
+`POST /video/histogram` accepts an MP4 up to 10 MiB. The upper-right
+panel shows the Y, U, and V histograms from left to right at each frame.
+The output keeps the source dimensions and copies its audio tracks.
+
+```bash
+curl --fail --show-error -F 'file=@bbb-packaged.mp4;type=video/mp4' -o yuv-histogram.mp4 http://localhost:8000/video/histogram
 ```
 
 ## Structure

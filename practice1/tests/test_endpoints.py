@@ -533,9 +533,10 @@ def test_video_info_returns_stream_and_container_metadata():
 
 
 @needs_ffmpeg
-def test_video_info_rejects_unreadable_mp4():
+@pytest.mark.parametrize("route", ["/video/info", "/video/tracks"])
+def test_video_probe_rejects_unreadable_mp4(route):
     header = b"\x00\x00\x00\x10ftypisom\x00\x00\x00\x00"
-    response = client.post("/video/info", files=video_upload(header))
+    response = client.post(route, files=video_upload(header))
     assert response.status_code == 400
     assert response.json()["detail"] == "Could not read MP4 video"
 
@@ -565,6 +566,69 @@ def test_video_package_contains_four_streams():
         assert stream_info.count("Audio: ") == 3
         for codec in ("aac", "mp3", "ac3"):
             assert f"Audio: {codec}" in stream_info
+
+        tracks_response = client.post("/video/tracks", files=video_upload(response.content))
+        assert tracks_response.status_code == 200
+        assert tracks_response.json() == {
+            "track_count": 4,
+            "tracks": [
+                {"index": 0, "codec_type": "video", "codec_name": "h264"},
+                {"index": 1, "codec_type": "audio", "codec_name": "aac"},
+                {"index": 2, "codec_type": "audio", "codec_name": "mp3"},
+                {"index": 3, "codec_type": "audio", "codec_name": "ac3"},
+            ],
+        }
+
+
+@needs_ffmpeg
+def test_video_motion_vectors_draws_macroblock_boundaries(tmp_path):
+    with ffmpeg_client.job_folder() as (job, job_path):
+        ffmpeg_client.run_ffmpeg([
+            "-f", "lavfi", "-i", "color=c=black:s=64x48:r=10",
+            "-t", "1", "-c:v", "libx264", "-pix_fmt", "yuv420p",
+            f"{job}/source.mp4",
+        ])
+        with open(os.path.join(job_path, "source.mp4"), "rb") as source:
+            response = client.post("/video/motion-vectors", files=video_upload(source.read()))
+
+    assert response.status_code == 200
+    assert response.headers["content-type"] == "video/mp4"
+    output = tmp_path / "overlay.mp4"
+    output.write_bytes(response.content)
+    capture = cv2.VideoCapture(str(output))
+    try:
+        ok, frame = capture.read()
+        assert ok
+        assert frame.shape[:2] == (48, 64)
+        assert frame[16, 24].mean() > frame[24, 24].mean() + 30
+    finally:
+        capture.release()
+
+
+@needs_ffmpeg
+def test_video_histogram_overlays_panel_without_resizing(tmp_path):
+    with ffmpeg_client.job_folder() as (job, job_path):
+        ffmpeg_client.run_ffmpeg([
+            "-f", "lavfi", "-i", "color=c=black:s=320x180:r=10",
+            "-t", "1", "-c:v", "libx264", "-pix_fmt", "yuv420p",
+            f"{job}/source.mp4",
+        ])
+        with open(os.path.join(job_path, "source.mp4"), "rb") as source:
+            response = client.post("/video/histogram", files=video_upload(source.read()))
+
+    assert response.status_code == 200
+    assert response.headers["content-type"] == "video/mp4"
+    output = tmp_path / "histogram.mp4"
+    output.write_bytes(response.content)
+    capture = cv2.VideoCapture(str(output))
+    try:
+        ok, frame = capture.read()
+        assert ok
+        assert frame.shape[:2] == (180, 320)
+        assert frame[4:68, 124:316].max() > 40
+        assert frame[80:, :].max() < 15
+    finally:
+        capture.release()
 
 
 @needs_ffmpeg

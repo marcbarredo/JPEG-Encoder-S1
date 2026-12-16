@@ -33,8 +33,10 @@ from services.video import (
     PACKAGE_DURATION_SECONDS,
     VIDEO_CHROMA_FORMATS,
     change_video_chroma_mp4,
+    overlay_yuv_histogram_mp4,
     package_video_mp4,
     resize_video_mp4,
+    visualize_motion_vectors_mp4,
 )
 
 # Exercise 5: talking to the FFmpeg container
@@ -391,17 +393,21 @@ def video_chroma_subsampling(
     )
 
 
-@app.post("/video/info", tags=["video"])
-def video_info(file: UploadFile = File(...)):
-    """Inspect the first video stream and the MP4 container with ffprobe."""
+def probe_uploaded_mp4(file, *, mode):
+    """Probe an uploaded MP4 while its shared job folder is available."""
     with uploaded_mp4(file) as (job, _):
         try:
-            metadata = ffmpeg_client.probe_mp4(job)
+            return ffmpeg_client.probe_mp4(job, mode=mode)
         except ffmpeg_client.InvalidVideoError as error:
             raise HTTPException(400, detail=str(error)) from error
         except ffmpeg_client.FFmpegError as error:
             raise HTTPException(503, detail=str(error)) from error
 
+
+@app.post("/video/info", tags=["video"])
+def video_info(file: UploadFile = File(...)):
+    """Inspect the first video stream and the MP4 container with ffprobe."""
+    metadata = probe_uploaded_mp4(file, mode="video")
     if not metadata["streams"]:
         raise HTTPException(400, "MP4 has no video stream")
     video = metadata["streams"][0]
@@ -427,6 +433,55 @@ def package_video(file: UploadFile = File(...)):
         content=content,
         media_type="video/mp4",
         headers={"Content-Disposition": 'attachment; filename="packaged.mp4"'},
+    )
+
+
+@app.post("/video/tracks", tags=["video"])
+def video_tracks(file: UploadFile = File(...)):
+    """Count all MP4 streams and report each stream's type and codec."""
+    metadata = probe_uploaded_mp4(file, mode="tracks")
+    tracks = [
+        {
+            "index": stream["index"],
+            "codec_type": stream.get("codec_type", "unknown"),
+            "codec_name": stream.get("codec_name", "unknown"),
+        }
+        for stream in metadata["streams"]
+    ]
+    return {"track_count": len(tracks), "tracks": tracks}
+
+
+@app.post("/video/motion-vectors", tags=["video"], response_class=Response,
+          responses={200: {"content": {"video/mp4": {
+              "schema": {"type": "string", "format": "binary"}
+          }}}})
+def video_motion_vectors(file: UploadFile = File(...)):
+    """Show H.264 macroblocks and motion vectors on the uploaded video."""
+    def encode(job, runner):
+        streams = ffmpeg_client.probe_mp4(job)["streams"]
+        if not streams or streams[0].get("codec_name") != "h264":
+            raise HTTPException(400, "Upload an MP4 with H.264 video")
+        visualize_motion_vectors_mp4(job, runner)
+
+    content = transcode_mp4(file, encode)
+    return Response(
+        content=content,
+        media_type="video/mp4",
+        headers={"Content-Disposition": 'attachment; filename="macroblocks-motion.mp4"'},
+    )
+
+
+@app.post("/video/histogram", tags=["video"], response_class=Response,
+          responses={200: {"content": {"video/mp4": {
+              "schema": {"type": "string", "format": "binary"}
+          }}}})
+def video_histogram(file: UploadFile = File(...)):
+    """Overlay a per-frame YUV histogram on the uploaded video."""
+    content = transcode_mp4(file, overlay_yuv_histogram_mp4)
+    return Response(
+        content=content,
+        media_type="video/mp4",
+        headers={"Content-Disposition": 'attachment; filename="yuv-histogram.mp4"'},
     )
 
 

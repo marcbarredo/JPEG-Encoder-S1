@@ -70,9 +70,9 @@ def ffmpeg_version():
     return _call(["-version"])["stdout"].splitlines()[0]
 
 
-def probe_mp4(job):
+def probe_mp4(job, *, mode="video"):
     """Return ffprobe metadata for the uploaded MP4 in a shared job folder."""
-    answer = _post("/probe", {"path": f"{job}/in.mp4"})
+    answer = _post("/probe", {"path": f"{job}/in.mp4", "mode": mode})
     returncode = answer.get("returncode")
     if returncode == -1:
         raise FFmpegError(answer["stderr"])
@@ -85,7 +85,7 @@ def probe_mp4(job):
         raise FFmpegError("ffprobe returned invalid JSON") from error
     if (not isinstance(metadata, dict)
             or not isinstance(metadata.get("streams"), list)
-            or not isinstance(metadata.get("format"), dict)):
+            or (mode == "video" and not isinstance(metadata.get("format"), dict))):
         raise FFmpegError("ffprobe returned incomplete metadata")
     return metadata
 

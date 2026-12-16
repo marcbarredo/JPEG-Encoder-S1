@@ -42,6 +42,42 @@ def package_video_mp4(job, runner):
     ])
 
 
+def visualize_motion_vectors_mp4(job, runner):
+    """Render the H.264 decoder's block boundaries and motion vectors."""
+    runner([
+        "-loglevel", "error", "-abort_on", "empty_output_stream",
+        "-export_side_data", "+mvs+venc_params",
+        "-f", "mov", "-i", f"{job}/in.mp4",
+        "-map", "0:V:0", "-map", "0:a?",
+        "-vf", "codecview=block=1:mv=pf+bf+bb",
+        "-c:v", "libx264", "-preset", "veryfast", "-crf", "23",
+        "-c:a", "copy", "-movflags", "+faststart",
+        f"{job}/out.mp4",
+    ])
+
+
+def overlay_yuv_histogram_mp4(job, runner):
+    """Draw the current frame's Y, U, and V histograms over its upper right."""
+    graph = (
+        "[0:V:0]split=3[base][samples][ref];"
+        "[samples]format=pix_fmts=yuv420p|yuv422p|yuv444p,"
+        "histogram=level_height=240:scale_height=12:display_mode=parade:"
+        "levels_mode=logarithmic:components=7:colors_mode=coloronblack:"
+        "fgopacity=1:bgopacity=1[hist];"
+        "[hist][ref]scale=w='max(2,trunc(min(rw*0.60,rh*2)/2)*2)':"
+        "h=-2:flags=area[panel];"
+        "[base][panel]overlay=x='max(0,W-w-4)':y=4:shortest=1:format=auto[out]"
+    )
+    runner([
+        "-loglevel", "error", "-abort_on", "empty_output_stream",
+        "-f", "mov", "-i", f"{job}/in.mp4",
+        "-filter_complex", graph, "-map", "[out]", "-map", "0:a?",
+        "-c:v", "libx264", "-preset", "veryfast", "-crf", "23",
+        "-c:a", "copy", "-movflags", "+faststart",
+        f"{job}/out.mp4",
+    ])
+
+
 def _encode_video_mp4(job, pixel_format, runner, *, filters=(), audio_codec="aac"):
     runner([
         "-loglevel", "error",

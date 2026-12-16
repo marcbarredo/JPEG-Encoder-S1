@@ -12,7 +12,7 @@ Endpoints:
     GET  /health -> {"status": "ok"}
     POST /run    -> body {"args": ["-i", "job/in.png", ...]}
                     answer {"returncode": 0, "stdout": "...", "stderr": "..."}
-    POST /probe  -> body {"path": "<job-id>/in.mp4"}
+    POST /probe  -> body {"path": "<job-id>/in.mp4", "mode": "video" or "tracks"}
                     same answer shape with complete ffprobe JSON on stdout
 """
 
@@ -59,16 +59,19 @@ def run_ffmpeg(args):
                        "FFmpeg")
 
 
-def run_ffprobe(path):
-    """Read selected fields for the first video stream and its container."""
-    entries = (
-        "stream=codec_name,profile,level,width,height,pix_fmt,avg_frame_rate,bit_rate,duration:"
-        "format=format_name,duration,size,bit_rate"
-    )
+def run_ffprobe(path, mode):
+    """Run one of the worker's fixed ffprobe queries."""
+    if mode == "tracks":
+        selection = ["-show_entries", "stream=index,codec_type,codec_name"]
+    else:
+        entries = (
+            "stream=codec_name,profile,level,width,height,pix_fmt,avg_frame_rate,bit_rate,duration:"
+            "format=format_name,duration,size,bit_rate"
+        )
+        selection = ["-select_streams", "V:0", "-show_entries", entries]
     return run_command([
         "ffprobe", "-v", "error", "-protocol_whitelist", "file",
-        "-select_streams", "V:0", "-show_entries", entries,
-        "-of", "json", "-i", path,
+        *selection, "-of", "json", "-i", path,
     ], "ffprobe")
 
 
@@ -112,7 +115,12 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_json(400, {"error": "path must identify a shared MP4 job"})
                 return
 
-            returncode, stdout, stderr = run_ffprobe(path)
+            mode = payload.get("mode", "video")
+            if mode not in ("video", "tracks"):
+                self.send_json(400, {"error": "mode must be video or tracks"})
+                return
+
+            returncode, stdout, stderr = run_ffprobe(path, mode)
             self.send_json(200, {"returncode": returncode, "stdout": stdout,
                                  "stderr": stderr[-5000:]})
             return
