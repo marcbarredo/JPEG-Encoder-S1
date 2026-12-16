@@ -13,6 +13,8 @@ https://fastapi.tiangolo.com/tutorial/first-steps/
 
 import io
 import math
+from contextlib import contextmanager
+from pathlib import Path
 
 import cv2
 import numpy as np
@@ -27,6 +29,13 @@ from pydantic import BaseModel
 from services.battle import battle
 from services.color import ColorTranslator
 from services.mini_jpeg import MiniJPEG, calculate_psnr
+from services.video import (
+    PACKAGE_DURATION_SECONDS,
+    VIDEO_CHROMA_FORMATS,
+    change_video_chroma_mp4,
+    package_video_mp4,
+    resize_video_mp4,
+)
 
 # Exercise 5: talking to the FFmpeg container
 from app import ffmpeg_client
@@ -297,6 +306,128 @@ async def ffmpeg_version():
         raise HTTPException(status_code=503, detail=str(error))
 
     return {"ffmpeg": version}
+
+
+@contextmanager
+def uploaded_mp4(file):
+    """Make a validated upload available to the worker for the current job."""
+    data = file.file.read(MAX_UPLOAD_BYTES + 1)
+    if not data or len(data) > MAX_UPLOAD_BYTES:
+        raise HTTPException(400, "Video must be between 1 byte and 10 MiB")
+
+    # Check the container signature independently of the supplied filename.
+    if len(data) < 16 or data[4:8] != b"ftyp" or data[8:12] == b"qt  ":
+        raise HTTPException(400, "Expected an MP4 video")
+
+    with ffmpeg_client.job_folder() as (job, job_path):
+        folder = Path(job_path)
+        (folder / "in.mp4").write_bytes(data)
+        yield job, folder
+
+
+def transcode_mp4(file, encode):
+    """Run the worker job and read the video before cleanup."""
+    with uploaded_mp4(file) as (job, folder):
+        try:
+            encode(job, ffmpeg_client.run_ffmpeg)
+        except ffmpeg_client.InvalidVideoError as error:
+            raise HTTPException(400, detail=str(error)) from error
+        except ffmpeg_client.FFmpegError as error:
+            raise HTTPException(503, detail=str(error)) from error
+
+        output = folder / "out.mp4"
+        if not output.is_file() or output.stat().st_size == 0:
+            raise HTTPException(503, "FFmpeg produced no video")
+        return output.read_bytes()
+
+
+@app.post("/video/resize", tags=["video"], response_class=Response,
+          responses={200: {"content": {"video/mp4": {
+              "schema": {"type": "string", "format": "binary"}
+          }}}})
+def resize_video(
+    file: UploadFile = File(...),
+    width: int = Form(...),
+    height: int = Form(...)
+):
+    """Resize an MP4 up to 10 MiB to the exact requested dimensions."""
+    if (width <= 0 or height <= 0 or max(width, height) > 4096
+            or width * height > MAX_IMAGE_PIXELS):
+        raise HTTPException(400, "Invalid output dimensions")
+
+    content = transcode_mp4(
+        file, lambda job, runner: resize_video_mp4(job, width, height, runner)
+    )
+    return Response(
+        content=content,
+        media_type="video/mp4",
+        headers={"Content-Disposition": 'attachment; filename="resized.mp4"'}
+    )
+
+
+@app.post("/video/chroma", tags=["video"], response_class=Response,
+          responses={200: {"content": {"video/mp4": {
+              "schema": {"type": "string", "format": "binary"}
+          }}}})
+def video_chroma_subsampling(
+    file: UploadFile = File(...),
+    chroma: str = Form("4:2:0"),
+):
+    """Encode an MP4 with 4:4:4, 4:2:2, or 4:2:0 chroma subsampling."""
+    pixel_format = VIDEO_CHROMA_FORMATS.get(chroma)
+    if pixel_format is None:
+        raise HTTPException(400, "Chroma must be 4:4:4, 4:2:2, or 4:2:0")
+
+    content = transcode_mp4(
+        file, lambda job, runner: change_video_chroma_mp4(job, pixel_format, runner)
+    )
+    return Response(
+        content=content,
+        media_type="video/mp4",
+        headers={
+            "Content-Disposition": f'attachment; filename="chroma-{pixel_format}.mp4"',
+            "X-Chroma-Format": chroma,
+        },
+    )
+
+
+@app.post("/video/info", tags=["video"])
+def video_info(file: UploadFile = File(...)):
+    """Inspect the first video stream and the MP4 container with ffprobe."""
+    with uploaded_mp4(file) as (job, _):
+        try:
+            metadata = ffmpeg_client.probe_mp4(job)
+        except ffmpeg_client.InvalidVideoError as error:
+            raise HTTPException(400, detail=str(error)) from error
+        except ffmpeg_client.FFmpegError as error:
+            raise HTTPException(503, detail=str(error)) from error
+
+    if not metadata["streams"]:
+        raise HTTPException(400, "MP4 has no video stream")
+    video = metadata["streams"][0]
+    video.pop("duration", None)
+    return {"video": video, "format": metadata["format"]}
+
+
+@app.post("/video/package", tags=["video"], response_class=Response,
+          responses={200: {"content": {"video/mp4": {
+              "schema": {"type": "string", "format": "binary"}
+          }}}})
+def package_video(file: UploadFile = File(...)):
+    """Package a 20-second MP4 with AAC mono, MP3 stereo, and AC3 stereo."""
+    def encode(job, runner):
+        metadata = ffmpeg_client.probe_mp4(job)
+        streams = metadata["streams"]
+        if not streams or float(streams[0].get("duration", 0)) < PACKAGE_DURATION_SECONDS:
+            raise HTTPException(400, "Upload an MP4 with at least 20 seconds of video")
+        package_video_mp4(job, runner)
+
+    content = transcode_mp4(file, encode)
+    return Response(
+        content=content,
+        media_type="video/mp4",
+        headers={"Content-Disposition": 'attachment; filename="packaged.mp4"'},
+    )
 
 
 # EXERCISE 6: JPEG vs JPEG2000 battle

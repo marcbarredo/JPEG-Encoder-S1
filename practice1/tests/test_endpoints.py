@@ -360,7 +360,212 @@ def test_ffmpeg_unreachable(monkeypatch):
     assert response.status_code == 503
 
 
+# POST /video/resize
+
+def video_upload(data):
+    return {"file": ("clip.mp4", data, "video/mp4")}
+
+
+@pytest.mark.parametrize("width, height", [
+    (0, 100), (100, -1), (5000, 10), (3000, 2000)
+])
+def test_video_resize_invalid_dimensions(width, height, tmp_data_dir):
+    response = client.post("/video/resize", files=video_upload(b"clip"),
+                           data={"width": width, "height": height})
+    assert response.status_code == 400
+    assert response.json()["detail"] == "Invalid output dimensions"
+    assert not list(tmp_data_dir.iterdir())
+
+
+@pytest.mark.parametrize("content", [b"", b"not an MP4", make_png()])
+def test_video_resize_invalid_upload(content, tmp_data_dir):
+    response = client.post("/video/resize", files=video_upload(content),
+                           data={"width": 80, "height": 60})
+    assert response.status_code == 400
+    assert not list(tmp_data_dir.iterdir())
+
+
+def test_video_resize_upload_limit(monkeypatch, tmp_data_dir):
+    monkeypatch.setattr(main, "MAX_UPLOAD_BYTES", 16)
+    response = client.post("/video/resize", files=video_upload(b"x" * 17),
+                           data={"width": 80, "height": 60})
+    assert response.status_code == 400
+    assert "10 MiB" in response.json()["detail"]
+    assert not list(tmp_data_dir.iterdir())
+
+
+def test_video_resize_missing_height():
+    response = client.post("/video/resize", files=video_upload(b"clip"),
+                           data={"width": 80})
+    assert response.status_code == 422
+
+
+def test_video_resize_worker_failure(monkeypatch, tmp_data_dir):
+    def broken_runner(args):
+        raise ffmpeg_client.FFmpegError("FFmpeg container not available")
+
+    monkeypatch.setattr(ffmpeg_client, "run_ffmpeg", broken_runner)
+    header = b"\x00\x00\x00\x10ftypisom\x00\x00\x00\x00"
+    response = client.post("/video/resize", files=video_upload(header),
+                           data={"width": 80, "height": 60})
+    assert response.status_code == 503
+    assert not list(tmp_data_dir.iterdir())
+
+
+def test_video_chroma_rejects_unsupported_format():
+    response = client.post("/video/chroma", files=video_upload(b"clip"),
+                           data={"chroma": "4:1:1"})
+    assert response.status_code == 400
+    assert "Chroma" in response.json()["detail"]
+
+
+def test_video_info_worker_unavailable(monkeypatch, tmp_data_dir):
+    monkeypatch.setattr(ffmpeg_client, "FFMPEG_URL", "http://127.0.0.1:1")
+    header = b"\x00\x00\x00\x10ftypisom\x00\x00\x00\x00"
+    response = client.post("/video/info", files=video_upload(header))
+
+    assert response.status_code == 503
+    assert not list(tmp_data_dir.iterdir())
+
+
+def test_video_package_rejects_short_video(monkeypatch, tmp_data_dir):
+    monkeypatch.setattr(ffmpeg_client, "probe_mp4", lambda job: {
+        "streams": [{"duration": "19.0"}],
+        "format": {"duration": "21.0"},
+    })
+    header = b"\x00\x00\x00\x10ftypisom\x00\x00\x00\x00"
+    response = client.post("/video/package", files=video_upload(header))
+
+    assert response.status_code == 400
+    assert "at least 20 seconds of video" in response.json()["detail"]
+    assert not list(tmp_data_dir.iterdir())
+
+
 # Integration tests: the real FFmpeg container
+
+@needs_ffmpeg
+@pytest.mark.parametrize("width, height", [(80, 60), (81, 61)])
+def test_video_resize_with_local_clip(tmp_path, width, height):
+    """Generate a one-second local clip, upload it and decode the result."""
+    with ffmpeg_client.job_folder() as (job, job_path):
+        ffmpeg_client.run_ffmpeg([
+            "-f", "lavfi", "-i", "testsrc2=size=160x90:rate=10",
+            "-t", "1", "-c:v", "libx264", "-pix_fmt", "yuv420p",
+            f"{job}/clip.mp4",
+        ])
+        with open(os.path.join(job_path, "clip.mp4"), "rb") as clip:
+            response = client.post(
+                "/video/resize", files=video_upload(clip.read()),
+                data={"width": width, "height": height},
+            )
+
+    assert response.status_code == 200, response.text[:300]
+    assert response.headers["content-type"] == "video/mp4"
+    assert response.content[4:8] == b"ftyp"
+    output = tmp_path / "resized.mp4"
+    output.write_bytes(response.content)
+    capture = cv2.VideoCapture(str(output))
+    try:
+        assert capture.isOpened()
+        frames = 0
+        while True:
+            ok, frame = capture.read()
+            if not ok:
+                break
+            assert frame.shape[:2] == (height, width)
+            frames += 1
+        assert frames == 10
+    finally:
+        capture.release()
+
+
+@needs_ffmpeg
+@pytest.mark.parametrize("chroma,pixel_format", [
+    ("4:4:4", "yuv444p"), ("4:2:2", "yuv422p"), ("4:2:0", "yuv420p")
+])
+def test_video_chroma_output_format(chroma, pixel_format):
+    with ffmpeg_client.job_folder() as (job, job_path):
+        ffmpeg_client.run_ffmpeg([
+            "-f", "lavfi", "-i", "testsrc2=size=160x90:rate=10",
+            "-t", "1", "-c:v", "libx264", "-pix_fmt", "yuv420p",
+            f"{job}/clip.mp4",
+        ])
+        with open(os.path.join(job_path, "clip.mp4"), "rb") as clip:
+            response = client.post("/video/chroma", files=video_upload(clip.read()),
+                                   data={"chroma": chroma})
+
+        assert response.status_code == 200, response.text[:300]
+        assert response.headers["content-type"] == "video/mp4"
+        assert response.headers["x-chroma-format"] == chroma
+        with open(os.path.join(job_path, "chroma.mp4"), "wb") as result:
+            result.write(response.content)
+        frame_info = ffmpeg_client.run_ffmpeg([
+            "-i", f"{job}/chroma.mp4", "-an", "-vf", "showinfo",
+            "-frames:v", "1", "-f", "null", "-",
+        ])
+        assert f"fmt:{pixel_format} " in frame_info
+        assert "s:160x90 " in frame_info
+
+
+@needs_ffmpeg
+def test_video_info_returns_stream_and_container_metadata():
+    with ffmpeg_client.job_folder() as (job, job_path):
+        ffmpeg_client.run_ffmpeg([
+            "-f", "lavfi", "-i", "testsrc2=size=160x90:rate=10",
+            "-t", "1", "-c:v", "libx264", "-pix_fmt", "yuv420p",
+            f"{job}/clip.mp4",
+        ])
+        with open(os.path.join(job_path, "clip.mp4"), "rb") as clip:
+            data = clip.read()
+        response = client.post("/video/info", files=video_upload(data))
+
+    assert response.status_code == 200
+    metadata = response.json()
+    video = metadata["video"]
+    assert video["codec_name"] == "h264"
+    assert video["width"] == 160
+    assert video["height"] == 90
+    assert video["pix_fmt"] == "yuv420p"
+    assert video["avg_frame_rate"] == "10/1"
+    assert float(metadata["format"]["duration"]) == 1
+    assert int(metadata["format"]["size"]) == len(data)
+    assert "filename" not in metadata["format"]
+
+
+@needs_ffmpeg
+def test_video_info_rejects_unreadable_mp4():
+    header = b"\x00\x00\x00\x10ftypisom\x00\x00\x00\x00"
+    response = client.post("/video/info", files=video_upload(header))
+    assert response.status_code == 400
+    assert response.json()["detail"] == "Could not read MP4 video"
+
+
+@needs_ffmpeg
+def test_video_package_contains_four_streams():
+    with ffmpeg_client.job_folder() as (job, job_path):
+        ffmpeg_client.run_ffmpeg([
+            "-f", "lavfi", "-i", "testsrc2=size=64x48:rate=10",
+            "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000",
+            "-t", "21", "-c:v", "libx264", "-c:a", "aac",
+            f"{job}/source.mp4",
+        ])
+        with open(os.path.join(job_path, "source.mp4"), "rb") as source:
+            response = client.post("/video/package", files=video_upload(source.read()))
+
+        assert response.status_code == 200
+        assert response.headers["content-type"] == "video/mp4"
+        with open(os.path.join(job_path, "in.mp4"), "wb") as packaged:
+            packaged.write(response.content)
+        metadata = ffmpeg_client.probe_mp4(job)
+        assert float(metadata["streams"][0]["duration"]) == 20
+        stream_info = ffmpeg_client.run_ffmpeg([
+            "-i", f"{job}/in.mp4", "-map", "0", "-c", "copy", "-f", "null", "-",
+        ]).split("Stream mapping:")[0]
+        assert stream_info.count("Video: h264") == 1
+        assert stream_info.count("Audio: ") == 3
+        for codec in ("aac", "mp3", "ac3"):
+            assert f"Audio: {codec}" in stream_info
+
 
 @needs_ffmpeg
 def test_ffmpeg_version_from_container():

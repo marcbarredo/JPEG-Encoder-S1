@@ -66,6 +66,10 @@ can measure SSIM in each 4:2:0 channel.
 | `GET /ffmpeg/version` | None | JSON with the version reported by the FFmpeg container |
 | `POST /color/rgb-to-yuv` | JSON integers `r`, `g`, `b` from 0 to 255 | JSON with `Y`, `U` and `V` |
 | `POST /image/resize` | Multipart `file`, `width` and `height` | Resized PNG |
+| `POST /video/resize` | Multipart MP4 `file`, integer `width` and `height` | Resized MP4 (`video/mp4`) |
+| `POST /video/chroma` | Multipart MP4 `file` and optional `chroma` (`4:4:4`, `4:2:2` or `4:2:0`, the default) | H.264 MP4 with the requested chroma subsampling |
+| `POST /video/info` | Multipart MP4 `file` | JSON metadata for the first video stream and the MP4 container |
+| `POST /video/package` | Multipart MP4 `file` with at least 20 seconds of video and an audio track | 20-second MP4 with H.264 video, AAC mono, MP3 stereo, and AC3 stereo |
 | `POST /image/chroma` | Multipart `file` and optional `chroma` (`4:4:4`, `4:2:2` or `4:2:0`, the default) | JPEG with the requested chroma subsampling |
 | `POST /jpeg/encode` | Multipart `file` and optional `quality` from 1 to 100 (default 50) | JSON with the estimated Mini-JPEG size and PSNR |
 | `POST /battle` | Multipart `file` and optional `target_size` in bytes (1,000 to 10,485,760, default 15,000) | JSON with actual size, PSNR, SSIM and whether each codec fits the target |
@@ -88,6 +92,79 @@ curl --fail-with-body --silent --show-error -o swagger.html http://localhost:800
 curl --fail-with-body --silent --show-error -o redoc.html http://localhost:8000/redoc
 curl --fail-with-body --silent --show-error -o openapi.json http://localhost:8000/openapi.json
 curl --fail-with-body --silent --show-error -o oauth2-redirect.html http://localhost:8000/docs/oauth2-redirect
+```
+
+## Resize and verify a local video
+
+`POST /video/resize` accepts an MP4 up to 10 MiB. The existing 11 MiB
+request limit also applies. Output dimensions must be positive, at most
+4096 pixels per side and at most 4,000,000 pixels per frame. The worker
+scales directly to the requested dimensions with square pixels, so changing
+the aspect ratio stretches the image. It encodes H.264 video and includes
+the first audio track as AAC when present. Odd dimensions use 4:4:4 chroma,
+which may have more limited player support.
+
+From `practice1/`, start Compose and run the complete regression suite.
+The video integration test generates a one-second 160x90 clip locally in
+the worker, uploads it through FastAPI and decodes all ten returned frames
+with OpenCV at both 80x60 and 81x61. Temporary clips are cleaned up.
+
+```bash
+docker compose up --build -d --wait
+docker compose run --rm --build api pytest -v -rs
+```
+
+Check that both `test_video_resize_with_local_clip` cases pass. They skip
+when the FFmpeg worker is unavailable.
+
+For a manual HTTP check with FFmpeg and ffprobe installed on the host,
+run these commands in a temporary directory while Compose is running.
+Use `curl.exe` in PowerShell.
+
+```bash
+ffmpeg -f lavfi -i testsrc2=size=160x90:rate=10 -t 1 -c:v libx264 -pix_fmt yuv420p clip.mp4
+curl --fail --show-error -F 'file=@clip.mp4' -F 'width=80' -F 'height=60' -o resized.mp4 http://localhost:8000/video/resize
+ffprobe -v error -select_streams v:0 -show_entries stream=codec_name,width,height,nb_frames -of json resized.mp4
+```
+
+Expected video properties are H.264, width 80, height 60 and 10 frames.
+
+## Change video chroma subsampling
+
+`POST /video/chroma` accepts an MP4 up to 10 MiB. It keeps the input
+dimensions and copies the first audio track, when present. It encodes the
+video with libx264 at CRF 23 using the `veryfast` preset for all three
+formats. For libx264, 4:2:2 needs an even width and 4:2:0 needs both
+dimensions even.
+
+```bash
+curl --fail --show-error -F 'file=@clip.mp4;type=video/mp4' -F 'chroma=4:2:2' -o chroma-422.mp4 http://localhost:8000/video/chroma
+ffprobe -v error -select_streams v:0 -show_entries stream=pix_fmt,width,height:format=size -of json chroma-422.mp4
+```
+
+## Inspect video metadata
+
+`POST /video/info` accepts an MP4 up to 10 MiB. The worker runs ffprobe
+and returns the codec, profile, level, width, height, pixel format,
+average frame rate, and video bitrate under `video`, plus container
+format, duration, size, and bitrate under `format`. It keeps ffprobe's
+JSON types, including a rational frame-rate string such as `24/1`.
+Fields that ffprobe cannot determine may be absent.
+
+```bash
+curl --fail --show-error -F 'file=@clip.mp4;type=video/mp4' http://localhost:8000/video/info
+```
+
+## Package a clip with three audio tracks
+
+`POST /video/package` accepts an MP4 up to 10 MiB. It takes the first
+20 seconds of video and encodes the first source audio track three ways.
+The default track is AAC mono at 128 kb/s. The other tracks are MP3
+stereo at 96 kb/s and AC3 stereo at 192 kb/s.
+
+```bash
+curl --fail --show-error -F 'file=@bbb-source.mp4;type=video/mp4' -o bbb-packaged.mp4 http://localhost:8000/video/package
+ffprobe -v error -show_entries stream=index,codec_type,codec_name,channels,bit_rate:format=duration -of json bbb-packaged.mp4
 ```
 
 ## Structure

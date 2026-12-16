@@ -12,10 +12,13 @@ Endpoints:
     GET  /health -> {"status": "ok"}
     POST /run    -> body {"args": ["-i", "job/in.png", ...]}
                     answer {"returncode": 0, "stdout": "...", "stderr": "..."}
+    POST /probe  -> body {"path": "<job-id>/in.mp4"}
+                    same answer shape with complete ffprobe JSON on stdout
 """
 
 import json
 import os
+import re
 import subprocess
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -38,16 +41,35 @@ def is_safe_arg(arg):
             and ".." not in arg)
 
 
-def run_ffmpeg(args):
-    """Run FFmpeg inside /data and return (returncode, stdout, stderr)."""
-    # A list (no shell=True), so the arguments can't inject commands
-    command = ["ffmpeg", "-hide_banner", "-nostdin", "-y"] + args
+def run_command(command, name):
+    """Run a media command in the shared directory."""
     try:
         result = subprocess.run(command, cwd=DATA_DIR, capture_output=True,
                                 text=True, timeout=TIMEOUT)
     except subprocess.TimeoutExpired:
-        return -1, "", "FFmpeg timed out"
+        return -1, "", f"{name} timed out"
+    except OSError as error:
+        return -1, "", f"Could not start {name}: {error}"
     return result.returncode, result.stdout, result.stderr
+
+
+def run_ffmpeg(args):
+    """Run FFmpeg inside /data and return (returncode, stdout, stderr)."""
+    return run_command(["ffmpeg", "-hide_banner", "-nostdin", "-y"] + args,
+                       "FFmpeg")
+
+
+def run_ffprobe(path):
+    """Read selected fields for the first video stream and its container."""
+    entries = (
+        "stream=codec_name,profile,level,width,height,pix_fmt,avg_frame_rate,bit_rate,duration:"
+        "format=format_name,duration,size,bit_rate"
+    )
+    return run_command([
+        "ffprobe", "-v", "error", "-protocol_whitelist", "file",
+        "-select_streams", "V:0", "-show_entries", entries,
+        "-of", "json", "-i", path,
+    ], "ffprobe")
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -67,21 +89,39 @@ class Handler(BaseHTTPRequestHandler):
             self.send_json(404, {"error": "not found"})
 
     def do_POST(self):
-        if self.path != "/run":
+        if self.path not in ("/run", "/probe"):
             self.send_json(404, {"error": "not found"})
             return
 
-        length = int(self.headers.get("Content-Length", 0))
+        try:
+            length = int(self.headers.get("Content-Length", 0))
+        except ValueError:
+            length = 0
         if length <= 0 or length > MAX_BODY:
             self.send_json(400, {"error": "invalid body size"})
             return
 
         try:
-            args = json.loads(self.rfile.read(length))["args"]
-        except (ValueError, KeyError, TypeError):
+            payload = json.loads(self.rfile.read(length))
+        except ValueError:
+            payload = None
+
+        if self.path == "/probe":
+            path = payload.get("path") if isinstance(payload, dict) else None
+            if not isinstance(path, str) or not re.fullmatch(r"[0-9a-f]{32}/in\.mp4", path):
+                self.send_json(400, {"error": "path must identify a shared MP4 job"})
+                return
+
+            returncode, stdout, stderr = run_ffprobe(path)
+            self.send_json(200, {"returncode": returncode, "stdout": stdout,
+                                 "stderr": stderr[-5000:]})
+            return
+
+        if not isinstance(payload, dict) or "args" not in payload:
             self.send_json(400, {"error": "body must be {\"args\": [...]}"})
             return
 
+        args = payload["args"]
         if not isinstance(args, list) or not all(map(is_safe_arg, args)):
             self.send_json(400, {"error": "arguments must stay in /data"})
             return

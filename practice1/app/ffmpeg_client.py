@@ -27,11 +27,14 @@ class FFmpegError(Exception):
     """FFmpeg failed, or the FFmpeg container could not be reached."""
 
 
-def _call(args):
-    """Send `ffmpeg <args>` to the FFmpeg container and return its answer."""
-    body = json.dumps({"args": [str(a) for a in args]}).encode()
+class InvalidVideoError(FFmpegError):
+    """ffprobe could not read the uploaded video."""
+
+
+def _post(path, payload):
+    body = json.dumps(payload).encode()
     request = urllib.request.Request(
-        f"{FFMPEG_URL}/run", data=body,
+        f"{FFMPEG_URL}{path}", data=body,
         headers={"Content-Type": "application/json"})
 
     try:
@@ -40,6 +43,12 @@ def _call(args):
     except (urllib.error.URLError, TimeoutError, ValueError) as error:
         raise FFmpegError(f"FFmpeg container not available: {error}")
 
+    return answer
+
+
+def _call(args):
+    """Send `ffmpeg <args>` to the FFmpeg container and return its answer."""
+    answer = _post("/run", {"args": [str(a) for a in args]})
     if answer.get("returncode") != 0:
         # Last line of stderr is usually the real FFmpeg error
         last_line = answer.get("stderr", "").strip().splitlines()[-1:]
@@ -59,6 +68,26 @@ def run_ffmpeg(args):
 def ffmpeg_version():
     """First line of `ffmpeg -version` (it is printed on stdout)."""
     return _call(["-version"])["stdout"].splitlines()[0]
+
+
+def probe_mp4(job):
+    """Return ffprobe metadata for the uploaded MP4 in a shared job folder."""
+    answer = _post("/probe", {"path": f"{job}/in.mp4"})
+    returncode = answer.get("returncode")
+    if returncode == -1:
+        raise FFmpegError(answer["stderr"])
+    if returncode != 0:
+        raise InvalidVideoError("Could not read MP4 video")
+
+    try:
+        metadata = json.loads(answer["stdout"])
+    except (KeyError, ValueError) as error:
+        raise FFmpegError("ffprobe returned invalid JSON") from error
+    if (not isinstance(metadata, dict)
+            or not isinstance(metadata.get("streams"), list)
+            or not isinstance(metadata.get("format"), dict)):
+        raise FFmpegError("ffprobe returned incomplete metadata")
+    return metadata
 
 
 @contextmanager
