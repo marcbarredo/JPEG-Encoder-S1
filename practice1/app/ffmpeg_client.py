@@ -83,8 +83,9 @@ def probe_mp4(job, *, mode="video"):
         metadata = json.loads(answer["stdout"])
     except (KeyError, ValueError) as error:
         raise FFmpegError("ffprobe returned invalid JSON") from error
+    entries = "frames" if mode == "frames" else "streams"
     if (not isinstance(metadata, dict)
-            or not isinstance(metadata.get("streams"), list)
+            or not isinstance(metadata.get(entries), list)
             or (mode == "video" and not isinstance(metadata.get("format"), dict))):
         raise FFmpegError("ffprobe returned incomplete metadata")
     return metadata

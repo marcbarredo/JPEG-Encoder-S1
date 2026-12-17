@@ -73,6 +73,7 @@ can measure SSIM in each 4:2:0 channel.
 | `POST /video/tracks` | Multipart MP4 `file` | JSON track count and the index, type, and codec of each track |
 | `POST /video/motion-vectors` | Multipart H.264 MP4 `file` | MP4 with macroblock boundaries and motion vectors overlaid |
 | `POST /video/histogram` | Multipart MP4 `file` | MP4 with a per-frame YUV histogram in the upper right |
+| `POST /video/gop` | Multipart MP4 `file` | JSON frame sequence with picture types and encoded packet sizes |
 | `POST /image/chroma` | Multipart `file` and optional `chroma` (`4:4:4`, `4:2:2` or `4:2:0`, the default) | JPEG with the requested chroma subsampling |
 | `POST /jpeg/encode` | Multipart `file` and optional `quality` from 1 to 100 (default 50) | JSON with the estimated Mini-JPEG size and PSNR |
 | `POST /battle` | Multipart `file` and optional `target_size` in bytes (1,000 to 10,485,760, default 15,000) | JSON with actual size, PSNR, SSIM and whether each codec fits the target |
@@ -199,6 +200,18 @@ The output keeps the source dimensions and copies its audio tracks.
 
 ```bash
 curl --fail --show-error -F 'file=@bbb-packaged.mp4;type=video/mp4' -o yuv-histogram.mp4 http://localhost:8000/video/histogram
+```
+
+## Inspect video frames and GOP structure
+
+`POST /video/gop` accepts an MP4 up to 10 MiB. It returns `frame_count`
+and an array of frames from the first video stream in ffprobe's decoded
+order. Each entry has a zero-based `index`, `frame_type` (such as
+`I`, `P`, or `B`), and `size_bytes` from ffprobe's `pkt_size`.
+Unavailable sizes are returned as `null`.
+
+```bash
+curl --fail --show-error -F 'file=@bbb-packaged.mp4;type=video/mp4' http://localhost:8000/video/gop
 ```
 
 ## Structure

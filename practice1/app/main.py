@@ -485,6 +485,24 @@ def video_histogram(file: UploadFile = File(...)):
     )
 
 
+@app.post("/video/gop", tags=["video"])
+def video_gop(file: UploadFile = File(...)):
+    """Report each frame's picture type and encoded packet size."""
+    metadata = probe_uploaded_mp4(file, mode="frames")
+    if not metadata["frames"]:
+        raise HTTPException(400, "MP4 has no video frames")
+
+    frames = []
+    for index, frame in enumerate(metadata["frames"]):
+        size = frame.get("pkt_size")
+        frames.append({
+            "index": index,
+            "frame_type": frame.get("pict_type", "unknown"),
+            "size_bytes": int(size) if size not in (None, "N/A") else None,
+        })
+    return {"frame_count": len(frames), "frames": frames}
+
+
 # EXERCISE 6: JPEG vs JPEG2000 battle
 
 # Limits for the target size: below 1 KB not even JPEG2000 can make a

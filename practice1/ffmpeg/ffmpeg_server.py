@@ -12,7 +12,7 @@ Endpoints:
     GET  /health -> {"status": "ok"}
     POST /run    -> body {"args": ["-i", "job/in.png", ...]}
                     answer {"returncode": 0, "stdout": "...", "stderr": "..."}
-    POST /probe  -> body {"path": "<job-id>/in.mp4", "mode": "video" or "tracks"}
+    POST /probe  -> body {"path": "<job-id>/in.mp4", "mode": "video", "tracks", or "frames"}
                     same answer shape with complete ffprobe JSON on stdout
 """
 
@@ -63,6 +63,11 @@ def run_ffprobe(path, mode):
     """Run one of the worker's fixed ffprobe queries."""
     if mode == "tracks":
         selection = ["-show_entries", "stream=index,codec_type,codec_name"]
+    elif mode == "frames":
+        selection = [
+            "-select_streams", "V:0", "-show_frames",
+            "-show_entries", "frame=pict_type,pkt_size",
+        ]
     else:
         entries = (
             "stream=codec_name,profile,level,width,height,pix_fmt,avg_frame_rate,bit_rate,duration:"
@@ -116,8 +121,8 @@ class Handler(BaseHTTPRequestHandler):
                 return
 
             mode = payload.get("mode", "video")
-            if mode not in ("video", "tracks"):
-                self.send_json(400, {"error": "mode must be video or tracks"})
+            if mode not in ("video", "tracks", "frames"):
+                self.send_json(400, {"error": "mode must be video, tracks, or frames"})
                 return
 
             returncode, stdout, stderr = run_ffprobe(path, mode)

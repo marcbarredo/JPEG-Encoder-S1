@@ -533,7 +533,7 @@ def test_video_info_returns_stream_and_container_metadata():
 
 
 @needs_ffmpeg
-@pytest.mark.parametrize("route", ["/video/info", "/video/tracks"])
+@pytest.mark.parametrize("route", ["/video/info", "/video/tracks", "/video/gop"])
 def test_video_probe_rejects_unreadable_mp4(route):
     header = b"\x00\x00\x00\x10ftypisom\x00\x00\x00\x00"
     response = client.post(route, files=video_upload(header))
@@ -629,6 +629,44 @@ def test_video_histogram_overlays_panel_without_resizing(tmp_path):
         assert frame[80:, :].max() < 15
     finally:
         capture.release()
+
+
+@needs_ffmpeg
+def test_video_gop_returns_the_complete_video_frame_sequence():
+    with ffmpeg_client.job_folder() as (job, job_path):
+        ffmpeg_client.run_ffmpeg([
+            "-f", "lavfi", "-i", "testsrc2=size=64x48:rate=24",
+            "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000",
+            "-t", "3", "-c:v", "libx264", "-g", "24", "-bf", "2",
+            "-sc_threshold", "0", "-x264-params", "b-adapt=0", "-c:a", "aac",
+            f"{job}/source.mp4",
+        ])
+        with open(os.path.join(job_path, "source.mp4"), "rb") as source:
+            response = client.post("/video/gop", files=video_upload(source.read()))
+
+    assert response.status_code == 200
+    result = response.json()
+    frames = result["frames"]
+    assert result["frame_count"] == len(frames) == 72
+    assert [frame["index"] for frame in frames] == list(range(72))
+    assert frames[0]["frame_type"] == "I"
+    assert {frame["frame_type"] for frame in frames} == {"I", "P", "B"}
+    assert all(isinstance(frame["size_bytes"], int) and frame["size_bytes"] > 0
+               for frame in frames)
+
+
+@needs_ffmpeg
+def test_video_gop_rejects_audio_only_mp4():
+    with ffmpeg_client.job_folder() as (job, job_path):
+        ffmpeg_client.run_ffmpeg([
+            "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000",
+            "-t", "1", "-c:a", "aac", f"{job}/source.mp4",
+        ])
+        with open(os.path.join(job_path, "source.mp4"), "rb") as source:
+            response = client.post("/video/gop", files=video_upload(source.read()))
+
+    assert response.status_code == 400
+    assert response.json()["detail"] == "MP4 has no video frames"
 
 
 @needs_ffmpeg

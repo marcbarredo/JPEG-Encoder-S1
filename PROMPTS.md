@@ -361,3 +361,107 @@ I ran `python -m pytest -p no:cacheprovider -q` from `practice1/`.
 decodes the result, checks the source dimensions, and detects the
 histogram panel on a black input clip. Docker Desktop's Linux engine was
 unavailable, so I ran the worker locally with Windows FFmpeg and ffprobe 9.0.2.
+
+## Exercise 9 — GOP explorer
+
+### Implementation prompt
+
+> Can you do Exercise 9 next? Add a GOP explorer endpoint that returns I/P/B
+> frame types and sizes, test it on Big Buck Bunny with different -g and -bf
+> values, and record the prompt and results in PROMPTS.md. I’ll write the
+> interpretation.
+
+`POST /video/gop` accepts a multipart MP4 upload as `file`. The P1 worker
+uses ffprobe on the first video stream. The JSON contains `frame_count`
+and a frame list in ffprobe's decoded order. Each frame has a zero-based
+`index`, `frame_type`, and `size_bytes` from ffprobe's `pkt_size`.
+
+### Big Buck Bunny measurements
+
+I encoded the video from the 20-second Exercise 5 clip four times. Each
+encode used libx264 at CRF 23, the `veryfast` preset, one encoder thread,
+scene-cut insertion disabled, and adaptive B-frame placement disabled.
+Audio was omitted from all four comparison files. I varied only `-g`
+and `-bf`.
+
+```bash
+ffmpeg -i bbb-packaged.mp4 -map 0:V:0 -an -c:v libx264 -preset veryfast -crf 23 -threads 1 -sc_threshold 0 -x264-params b-adapt=0 -g G -bf BF bbb-gop.mp4
+```
+
+| `-g` | `-bf` | I frames | P frames | B frames | Frame packet bytes | MP4 bytes | First 12 frames |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |
+| 24 | 0 | 20 | 460 | 0 | 564,300 | 567,302 | `IPPPPPPPPPPP` |
+| 24 | 3 | 20 | 120 | 340 | 418,742 | 425,442 | `IBBBPBBBPBBB` |
+| 96 | 0 | 5 | 475 | 0 | 437,615 | 440,557 | `IPPPPPPPPPPP` |
+| 96 | 3 | 5 | 120 | 355 | 282,252 | 289,012 | `IBBBPBBBPBBB` |
+
+### Verification
+
+Each upload returned HTTP 200 with `application/json` and 480 frames.
+I compared every frame type and packet size with a direct ffprobe run on
+the corresponding MP4. All 1,920 frame records matched.
+
+```bash
+ffprobe -v error -select_streams V:0 -show_frames -show_entries frame=pict_type,pkt_size -of json bbb-gop.mp4
+```
+
+The full frame sequences and measurement summary are in the local
+`exercise-9-gop-results.zip` bundle. The comparison videos stayed outside
+Git.
+
+I ran `python -m pytest -p no:cacheprovider -q` from `practice1/`.
+**71 tests passed with 92.87% coverage and no skips.** The new tests cover
+the complete frame sequence for an MP4 with audio, plus unreadable and
+audio-only inputs. Docker Desktop's Linux engine was unavailable, so I ran
+the worker locally with Windows FFmpeg and ffprobe 9.0.2.
+
+## Exercise 10 — Resize prompt comparison
+
+### Shared prompt
+
+> Add POST /video/resize to the P1 FastAPI app. It must accept a multipart
+> MP4 file plus positive integer width and height, use the backend FFmpeg
+> worker to resize the video, and return an MP4 at the requested dimensions,
+> including odd dimensions. Keep existing endpoints working and show how
+> you would verify the endpoint using a short local clip.
+
+I ran two fresh Codex CLI agents, one powered by GPT-6.3 Astra and one by
+GPT-6.2 Sol. Both received the exact prompt, the same P1 source snapshot
+from commit `7bdcdae`, and the same `AI_CONTEXT.md`. Each returned a patch.
+I applied each original patch to its own baseline copy before testing.
+
+### Results
+
+| Measure | Codex with GPT-6.3 Astra | Codex with GPT-6.2 Sol |
+| --- | --- | --- |
+| Valid clips on the first attempt | 3/3 resized to the requested dimensions | 3/3 resized to the requested dimensions |
+| Shared checks on the first attempt | 7/7 passed | 6/7 passed |
+| Implementation lines added | 57 | 48 initially, 51 after the fix |
+| Test lines added by the agent | 110 | 0 |
+| Pytest results | 63 passed, including 19 new cases | 44 passed before and after the fix |
+| Fix and time spent | No fix needed, 0 seconds | Added an MP4 header check, 14.4 seconds |
+| Shared checks after fixes | 7/7 passed | 7/7 passed |
+
+Line counts use added diff lines, including comments and blank lines.
+Implementation counts exclude tests and README changes. Fix time covers the
+interval from confirming the failing check to applying the edit, excluding
+the automated retest.
+
+### Verification
+
+For both proposals I submitted the same synthetic clip at 64 × 48 and
+63 × 47, and the same Big Buck Bunny excerpt at 160 × 90. All six responses
+were H.264 MP4s at the requested dimensions, verified with ffprobe. The
+worker log confirmed an FFmpeg request for each resize. I also checked
+zero width, zero height, missing height, and a non-MP4 upload. All ran
+against the P1 worker on localhost with Windows FFmpeg and ffprobe 9.0.2
+because Docker Desktop's Linux engine was unavailable.
+
+Sol's first version sent the non-MP4 upload to FFmpeg and returned HTTP
+503. The header check changed that case to HTTP 400. I reran all seven
+shared checks and the P1 pytest suite after applying the fix.
+
+For this task I preferred Astra's original submission because it passed
+all shared checks on the first run and added regression tests for the
+resize route. The two agent transcripts, original patches, Sol fix, and
+test logs are in the local `exercise-10-resize-comparison.zip` bundle.
