@@ -395,6 +395,10 @@ ffmpeg -i bbb-packaged.mp4 -map 0:V:0 -an -c:v libx264 -preset veryfast -crf 23 
 | 96 | 0 | 5 | 475 | 0 | 437,615 | 440,557 | `IPPPPPPPPPPP` |
 | 96 | 3 | 5 | 120 | 355 | 282,252 | 289,012 | `IBBBPBBBPBBB` |
 
+### Our interpretation (written by us, without AI)
+
+The clip has 480 frames, so with `-g 24` there are 20 I-frames, while with `-g 96` there are only 5. Increasing `-g` reduces the file size because there are fewer I-frames, which take up more space. Enabling B-frames also makes the video smaller because they take up less space than P-frames. The smallest file is with `-g 96 -bf 3`, while the biggest is with `-g 24 -bf 0`, a difference of 49%. However, using a large `-g` makes it harder to jump to a specific point in the video and errors can affect more frames.
+
 ### Verification
 
 Each upload returned HTTP 200 with `application/json` and 480 frames.
