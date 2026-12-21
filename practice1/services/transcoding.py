@@ -162,8 +162,8 @@ class Rendition:
         return width + (width % 2)
 
 
-# Our ladder (justified in the README, P2 exercise 4). Values based on
-# Apple's HLS authoring specification for 16:9 H.264 video:
+# Our ladder (justified in P2_REPORT.md, exercise 4), compared with the
+# H.264 16:9 ladder in Apple's HLS authoring specification:
 # https://developer.apple.com/documentation/http-live-streaming/hls-authoring-specification-for-apple-devices
 DEFAULT_LADDER = (
     Rendition("1080p", 1080, 5000),
@@ -171,6 +171,9 @@ DEFAULT_LADDER = (
     Rendition("480p", 480, 1400),
     Rendition("360p", 360, 800),
 )
+
+
+KEYFRAME_SECONDS = 2
 
 
 class EncodingLadder:
@@ -217,9 +220,11 @@ class EncodingLadder:
         args = ["-loglevel", "error", "-i", f"{job}/in.mp4",
                 "-filter_complex", ";".join(graph)]
 
-        # A keyframe exactly every segment, in EVERY rendition: the player
-        # can only switch quality at a keyframe, so they must be aligned
-        gop = max(1, round(fps * self.segment_seconds))
+        # A keyframe every 2 s, at the same moments in EVERY rendition (no
+        # scene-cut keyframes). Apple recommends IDRs every 2 s, and a
+        # 4 s segment then always starts with a keyframe: the player can
+        # switch quality at any segment boundary.
+        gop = max(1, round(fps * KEYFRAME_SECONDS))
         stream_map = []
         for i, step in enumerate(steps):
             args += ["-map", f"[v{i}]"]

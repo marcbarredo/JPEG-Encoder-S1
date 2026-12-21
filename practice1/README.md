@@ -422,3 +422,25 @@ run fails if coverage drops under 70%. After the exercise 10 regressions,
 
 Exercise 7 screenshot: `screenshots/ex7_coverage.png`
 
+
+## P2 – Codec Wars & the Monster API
+
+Full report (one section per exercise): [`../P2_REPORT.md`](../P2_REPORT.md).
+
+```bash
+docker compose up --build -d --wait   # GUI: http://localhost:8000/
+```
+
+| Route | What it does |
+| --- | --- |
+| `POST /video/convert` | Any video -> VP8 / VP9 / H.265 / AV1 at a bitrate (background job) |
+| `POST /video/codec-wars` | 4 codecs, same bitrate: encoding time, size, VMAF + chart |
+| `POST /video/ladder` | Encoding ladder 1080p/720p/480p/360p packaged as HLS |
+| `GET /jobs`, `GET /jobs/{id}` | Job list, status and progress (%) |
+| `GET /jobs/{id}/files/{path}` | Files produced by a job (video, HLS playlists, chart) |
+| `DELETE /jobs/{id}` | Delete a finished job and its files |
+| `GET /` | The web GUI (`frontend/index.html`) |
+
+Long work runs in the background: the POST answers `202` with a job id and
+FFmpeg writes its progress (`-progress`) into the shared volume, where the
+API reads it. The worker image uses a static FFmpeg build with `libvmaf`.

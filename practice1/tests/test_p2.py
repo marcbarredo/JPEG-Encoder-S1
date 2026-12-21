@@ -128,8 +128,8 @@ def test_hls_arguments():
     args, steps = EncodingLadder().hls_args("job", 1920, 1080, 24,
                                             has_audio=False)
     assert len(steps) == 4
-    # keyframe every 4 s at 24 fps, aligned in every rendition
-    assert args[args.index("-g") + 1] == "96"
+    # keyframe every 2 s at 24 fps, aligned in every rendition
+    assert args[args.index("-g") + 1] == "48"
     assert args[args.index("-sc_threshold") + 1] == "0"
     assert args[args.index("-var_stream_map") + 1] == (
         "v:0,name:1080p v:1,name:720p v:2,name:480p v:3,name:360p")
