@@ -7,3 +7,21 @@ __pycache__/
 
 # YUV files
 *.yuv
+# Videos and streaming output: NEVER upload them to GitHub (S2/P2 rule)
+*.mp4
+*.mov
+*.mkv
+*.webm
+*.avi
+*.y4m
+*.ts
+*.m3u8
+*.mpd
+*.m4s
+*.ivf
+*.264
+*.265
+*.hevc
+
+# Coverage data
+.coverage

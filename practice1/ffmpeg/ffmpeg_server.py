@@ -24,7 +24,9 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 DATA_DIR = os.environ.get("DATA_DIR", "/data")
 PORT = int(os.environ.get("PORT", "9000"))
-TIMEOUT = 60          # seconds: a stuck FFmpeg can't block us forever
+# seconds: a stuck FFmpeg can't block us forever. P2 encodes (AV1, VMAF,
+# a whole ladder of a 10-minute film) need much more than the P1 images.
+TIMEOUT = int(os.environ.get("FFMPEG_TIMEOUT", "3600"))
 MAX_BODY = 64 * 1024  # the request is only a short list of arguments
 
 

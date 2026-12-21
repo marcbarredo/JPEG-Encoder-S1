@@ -11,3 +11,6 @@ pytest-cov
 
 python-multipart
 Pillow
+
+# P2 exercise 3: Codec Wars chart
+matplotlib

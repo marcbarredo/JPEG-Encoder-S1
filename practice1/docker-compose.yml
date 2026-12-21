@@ -14,6 +14,7 @@ services:
     environment:
       FFMPEG_URL: http://ffmpeg:9000   # "ffmpeg" = service name below
       DATA_DIR: /data
+      FFMPEG_TIMEOUT: "3600"           # P2: long encodes (AV1, VMAF, ladder)
     volumes:
       - shared-data:/data    # same volume as the FFmpeg container
     depends_on:
@@ -30,6 +31,7 @@ services:
     environment:
       DATA_DIR: /data
       PORT: "9000"
+      FFMPEG_TIMEOUT: "3600"
     volumes:
       - shared-data:/data
     # Port 9000 is available on the Compose network.

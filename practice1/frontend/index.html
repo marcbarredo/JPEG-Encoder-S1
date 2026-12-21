@@ -1,0 +1,320 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>The Monster API</title>
+<!-- hls.js plays HLS in browsers without native support (Chrome, Firefox).
+     https://github.com/video-dev/hls.js -->
+<script src="https://cdn.jsdelivr.net/npm/hls.js@1"></script>
+<style>
+  :root {
+    --bg: #0f1115; --panel: #181b22; --line: #2a2f3a;
+    --text: #eceff4; --muted: #9aa3b2; --accent: #7c5cff; --accent-2: #19c3a1;
+    --bad: #ff5d5d; --radius: 12px;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text);
+         font: 15px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  header { padding: 28px 32px 8px; }
+  header h1 { margin: 0; font-size: 28px; letter-spacing: -0.5px; }
+  header h1 span { color: var(--accent); }
+  header p { margin: 4px 0 0; color: var(--muted); }
+  main { display: grid; grid-template-columns: 380px 1fr; gap: 20px; padding: 20px 32px 40px; }
+  @media (max-width: 900px) { main { grid-template-columns: 1fr; } }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 20px; }
+  h2 { margin: 0 0 14px; font-size: 16px; }
+  label { display: block; margin: 14px 0 6px; color: var(--muted); font-size: 13px; }
+  input[type=number], select { width: 100%; padding: 9px 10px; border-radius: 8px;
+         border: 1px solid var(--line); background: #11141a; color: var(--text); font: inherit; }
+  .drop { border: 2px dashed var(--line); border-radius: var(--radius); padding: 22px;
+          text-align: center; color: var(--muted); cursor: pointer; transition: border-color .2s; }
+  .drop.over, .drop:hover { border-color: var(--accent); }
+  .drop strong { color: var(--text); display: block; word-break: break-all; }
+  .modes { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+  .modes button { padding: 10px 6px; border-radius: 8px; border: 1px solid var(--line);
+         background: #11141a; color: var(--muted); font: inherit; font-size: 13px; cursor: pointer; }
+  .modes button.active { border-color: var(--accent); color: var(--text); background: #1e1a33; }
+  .go { width: 100%; margin-top: 18px; padding: 12px; border: 0; border-radius: 8px;
+        background: var(--accent); color: white; font: inherit; font-weight: 600; cursor: pointer; }
+  .go:disabled { opacity: .5; cursor: not-allowed; }
+  .hint { color: var(--muted); font-size: 12px; margin-top: 6px; }
+  .bar { height: 8px; background: #11141a; border-radius: 99px; overflow: hidden; margin-top: 8px; }
+  .bar > div { height: 100%; width: 0; background: linear-gradient(90deg, var(--accent), var(--accent-2));
+               transition: width .4s; }
+  .job { padding: 12px 0; border-top: 1px solid var(--line); cursor: pointer; }
+  .job:first-of-type { border-top: 0; }
+  .job .row { display: flex; justify-content: space-between; gap: 8px; font-size: 13px; }
+  .job .kind { font-weight: 600; }
+  .status-failed { color: var(--bad); }
+  .status-done { color: var(--accent-2); }
+  .job.selected .kind { color: var(--accent); }
+  video { width: 100%; border-radius: 8px; background: black; margin-top: 8px; max-height: 60vh; }
+  .levels { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+  .levels button { padding: 6px 10px; border-radius: 99px; border: 1px solid var(--line);
+         background: #11141a; color: var(--muted); font: inherit; font-size: 12px; cursor: pointer; }
+  .levels button.on { border-color: var(--accent-2); color: var(--text); }
+  .now { margin-top: 10px; font-size: 14px; }
+  .now b { color: var(--accent-2); }
+  table { width: 100%; border-collapse: collapse; margin-top: 12px; font-size: 13px; }
+  th, td { text-align: right; padding: 7px 8px; border-bottom: 1px solid var(--line); }
+  th:first-child, td:first-child { text-align: left; }
+  th { color: var(--muted); font-weight: 500; }
+  img.chart { width: 100%; border-radius: 8px; margin-top: 14px; background: white; }
+  .files a { color: var(--accent-2); margin-right: 12px; font-size: 13px; }
+  .empty { color: var(--muted); }
+  .error { color: var(--bad); white-space: pre-wrap; }
+</style>
+</head>
+<body>
+<header>
+  <h1>The <span>Monster</span> API</h1>
+  <p>Upload a video, convert it, build an adaptive streaming ladder or start a Codec War.</p>
+</header>
+
+<main>
+  <section>
+    <div class="card">
+      <h2>1. Your video</h2>
+      <div class="drop" id="drop">
+        <strong id="fileName">Drop a video here</strong>
+        or click to choose (MP4, MOV, MKV, WebM… up to 1 GB)
+      </div>
+      <input type="file" id="file" accept="video/*" hidden>
+
+      <h2 style="margin-top:22px">2. What to do</h2>
+      <div class="modes">
+        <button data-mode="convert" class="active">Convert</button>
+        <button data-mode="ladder">Ladder + HLS</button>
+        <button data-mode="codec-wars">Codec Wars</button>
+      </div>
+
+      <div id="opt-convert">
+        <label for="codec">Codec</label>
+        <select id="codec">
+          <option value="vp8">VP8 (WebM)</option>
+          <option value="vp9" selected>VP9 (WebM)</option>
+          <option value="h265">H.265 / HEVC (MP4)</option>
+          <option value="av1">AV1 (MP4)</option>
+        </select>
+        <label for="kbps">Bitrate (kb/s)</label>
+        <input type="number" id="kbps" value="2000" min="100" max="50000">
+        <div class="hint">H.265 may not play in Chrome/Firefox; download it instead.</div>
+      </div>
+      <div id="opt-ladder" hidden>
+        <div class="hint">1080p 5000k · 720p 2800k · 480p 1400k · 360p 800k (steps taller
+          than your video are skipped). Packaged as HLS with 4-second segments.</div>
+      </div>
+      <div id="opt-codec-wars" hidden>
+        <label for="warsKbps">Same bitrate for all codecs (kb/s)</label>
+        <input type="number" id="warsKbps" value="1500" min="100" max="50000">
+        <label for="warsSeconds">Seconds to encode</label>
+        <input type="number" id="warsSeconds" value="20" min="1" max="60">
+        <div class="hint">VP8, VP9, H.265 and AV1 · time, size and VMAF. Takes a few minutes.</div>
+      </div>
+
+      <button class="go" id="go" disabled>Start</button>
+      <div class="error" id="formError"></div>
+    </div>
+
+    <div class="card" style="margin-top:20px">
+      <h2>Jobs</h2>
+      <div id="jobs" class="empty">No jobs yet.</div>
+    </div>
+  </section>
+
+  <section class="card" id="result">
+    <h2>Result</h2>
+    <div class="empty">Start a job or pick one from the list.</div>
+  </section>
+</main>
+
+<script>
+// ---- state ---------------------------------------------------------------
+let mode = "convert";
+let selectedId = null;
+let hls = null;           // current hls.js player
+let shownJob = "";        // id+status already drawn (don't redraw every poll)
+
+const $ = (id) => document.getElementById(id);
+// Error messages come from FFmpeg/the server: show them as text, not HTML
+const esc = (text) => String(text).replace(/[&<>"']/g, (c) =>
+  ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const fileInput = $("file");
+
+// ---- choose file (click or drag & drop) ----------------------------------
+$("drop").onclick = () => fileInput.click();
+fileInput.onchange = () => pickFile();
+["dragover", "dragenter"].forEach((e) => $("drop").addEventListener(e, (ev) => {
+  ev.preventDefault(); $("drop").classList.add("over");
+}));
+["dragleave", "drop"].forEach((e) => $("drop").addEventListener(e, (ev) => {
+  ev.preventDefault(); $("drop").classList.remove("over");
+}));
+$("drop").addEventListener("drop", (ev) => {
+  fileInput.files = ev.dataTransfer.files; pickFile();
+});
+function pickFile() {
+  const f = fileInput.files[0];
+  $("fileName").textContent = f ? `${f.name} · ${(f.size / 1e6).toFixed(1)} MB` : "Drop a video here";
+  $("go").disabled = !f;
+}
+
+// ---- choose mode ---------------------------------------------------------
+document.querySelectorAll(".modes button").forEach((b) => b.onclick = () => {
+  mode = b.dataset.mode;
+  document.querySelectorAll(".modes button").forEach((x) => x.classList.toggle("active", x === b));
+  ["convert", "ladder", "codec-wars"].forEach((m) => $("opt-" + m).hidden = m !== mode);
+});
+
+// ---- start a job ---------------------------------------------------------
+$("go").onclick = async () => {
+  const form = new FormData();
+  form.append("file", fileInput.files[0]);
+  if (mode === "convert") {
+    form.append("codec", $("codec").value);
+    form.append("bitrate_kbps", $("kbps").value);
+  } else if (mode === "codec-wars") {
+    form.append("bitrate_kbps", $("warsKbps").value);
+    form.append("seconds", $("warsSeconds").value);
+  }
+  $("go").disabled = true; $("go").textContent = "Uploading…"; $("formError").textContent = "";
+  try {
+    const res = await fetch(`/video/${mode}`, { method: "POST", body: form });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.detail || res.statusText);
+    selectedId = data.job_id; shownJob = "";
+    refresh();
+  } catch (err) {
+    $("formError").textContent = "Could not start: " + err.message;
+  } finally {
+    $("go").disabled = false; $("go").textContent = "Start";
+  }
+};
+
+// ---- job list + polling ---------------------------------------------------
+const KIND = { "convert": "Convert", "ladder": "Ladder + HLS", "codec-wars": "Codec Wars" };
+
+function describe(job) {
+  if (job.kind === "convert") return `${job.params.codec.toUpperCase()} · ${job.params.bitrate_kbps} kb/s`;
+  if (job.kind === "codec-wars") return `${job.params.bitrate_kbps} kb/s · ${job.params.seconds} s`;
+  return "HLS";
+}
+
+async function refresh() {
+  let list = [];
+  try { list = await (await fetch("/jobs")).json(); } catch { return; }
+  const box = $("jobs");
+  if (!list.length) { box.className = "empty"; box.textContent = "No jobs yet."; return; }
+  box.className = "";
+  box.innerHTML = "";
+  for (const job of list) {
+    const div = document.createElement("div");
+    div.className = "job" + (job.id === selectedId ? " selected" : "");
+    div.innerHTML = `
+      <div class="row"><span class="kind">${KIND[job.kind]}</span>
+        <span class="status-${job.status}">${job.status}${job.status === "running" ? " " + job.progress + "%" : ""}</span></div>
+      <div class="row"><span class="hint">${describe(job)}</span></div>
+      <div class="bar"><div style="width:${job.progress}%"></div></div>`;
+    div.onclick = () => { selectedId = job.id; shownJob = ""; refresh(); };
+    box.appendChild(div);
+  }
+  if (!selectedId) selectedId = list[0].id;
+  const job = list.find((j) => j.id === selectedId);
+  if (job) showResult(job);
+}
+setInterval(refresh, 1500);
+refresh();
+
+// ---- result panel ----------------------------------------------------------
+function fileUrl(job, name) { return `/jobs/${job.id}/files/${name}`; }
+
+function showResult(job) {
+  const panel = $("result");
+  const key = job.id + job.status;
+  if (job.status !== "done") {
+    if (hls) { hls.destroy(); hls = null; }
+    panel.innerHTML = `<h2>${KIND[job.kind]} · ${describe(job)}</h2>` + (job.status === "failed"
+      ? `<p class="error">${esc(job.error)}</p>`
+      : `<p>${job.status === "queued" ? "Waiting for the previous job…" : "Working…"} <b>${job.progress}%</b></p>
+         <div class="bar"><div style="width:${job.progress}%"></div></div>`);
+    shownJob = key;
+    return;
+  }
+  if (shownJob === key) return;     // already drawn: don't reset the player
+  shownJob = key;
+  if (hls) { hls.destroy(); hls = null; }
+
+  const files = job.files.map((f) => `<a href="${fileUrl(job, f)}" target="_blank">${f}</a>`).join("");
+  const r = job.result;
+
+  if (job.kind === "convert") {
+    panel.innerHTML = `<h2>${r.codec} · ${(r.size_bytes / 1e6).toFixed(2)} MB</h2>
+      <video controls src="${fileUrl(job, r.file)}"></video>
+      <p class="files">Download: ${files}</p>`;
+  } else if (job.kind === "ladder") {
+    panel.innerHTML = `<h2>Encoding ladder · HLS</h2>
+      <video id="player" controls muted></video>
+      <div class="now">Now playing: <b id="nowLevel">-</b> <span class="hint" id="nowInfo"></span></div>
+      <div class="levels" id="levels"></div>
+      <table><tr><th>Rendition</th><th>Size</th><th>Video bitrate</th></tr>
+        ${r.renditions.map((x) => `<tr><td>${x.name}</td><td>${x.width}×${x.height}</td><td>${x.video_kbps} kb/s</td></tr>`).join("")}
+      </table>
+      <p class="hint">Tip: DevTools → Network → throttling ("Slow 4G") to watch the player switch down.</p>`;
+    playHls(fileUrl(job, r.master_playlist));
+  } else {
+    const best = r.table.reduce((a, b) => (b.vmaf > a.vmaf ? b : a));
+    panel.innerHTML = `<h2>Codec Wars · ${r.bitrate_kbps} kb/s · ${r.seconds} s</h2>
+      <table><tr><th>Codec</th><th>Encode time</th><th>Size</th><th>Real bitrate</th><th>VMAF</th></tr>
+      ${r.table.map((x) => `<tr><td>${x.codec}${x === best ? " 🏆" : ""}</td><td>${x.encode_seconds} s</td>
+        <td>${(x.size_bytes / 1e6).toFixed(2)} MB</td><td>${x.real_kbps} kb/s</td><td>${x.vmaf}</td></tr>`).join("")}
+      </table>
+      <img class="chart" src="${fileUrl(job, r.chart)}" alt="Codec Wars chart: encoding time, size and VMAF per codec">
+      <p class="files">Files: ${files}</p>`;
+  }
+}
+
+// ---- HLS player with quality switching (exercise 5) ----------------------
+function playHls(url) {
+  const video = $("player");
+  if (!window.Hls || !Hls.isSupported()) {          // Safari plays HLS natively
+    video.src = url; $("nowLevel").textContent = "native HLS (Safari)"; return;
+  }
+  hls = new Hls();
+  hls.loadSource(url);
+  hls.attachMedia(video);
+
+  hls.on(Hls.Events.MANIFEST_PARSED, () => {
+    const box = $("levels");
+    const make = (label, index) => {
+      const b = document.createElement("button");
+      b.textContent = label; b.dataset.level = index;
+      // currentLevel = -1 means "auto" (adaptive); otherwise force one rendition
+      b.onclick = () => { hls.currentLevel = index; markLevels(); };
+      box.appendChild(b);
+    };
+    make("Auto", -1);
+    hls.levels.forEach((l, i) => make(`${l.height}p`, i));
+    markLevels();
+    video.play().catch(() => {});
+  });
+
+  // Fired every time the player really switches rendition
+  hls.on(Hls.Events.LEVEL_SWITCHED, (_, data) => {
+    const l = hls.levels[data.level];
+    $("nowLevel").textContent = `${l.height}p`;
+    $("nowInfo").textContent = `${l.width}×${l.height} · ${Math.round(l.bitrate / 1000)} kb/s` +
+      (hls.autoLevelEnabled ? " · auto" : " · manual");
+    console.log("[HLS] switched to", l.height + "p");
+  });
+}
+
+function markLevels() {
+  document.querySelectorAll("#levels button").forEach((b) => {
+    const level = Number(b.dataset.level);
+    b.classList.toggle("on", hls.autoLevelEnabled ? level === -1 : level === hls.currentLevel);
+  });
+}
+</script>
+</body>
+</html>

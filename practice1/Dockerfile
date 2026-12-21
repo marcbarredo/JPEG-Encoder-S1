@@ -23,6 +23,8 @@ RUN useradd --create-home --uid 1000 appuser \
 COPY app/ app/
 COPY services/ services/
 COPY tests/ tests/
+# P2 exercise 6: the web GUI, served by the API at http://localhost:8000/
+COPY frontend/ frontend/
 COPY pytest.ini .
 
 USER appuser

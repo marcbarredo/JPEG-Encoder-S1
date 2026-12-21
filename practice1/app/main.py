@@ -22,7 +22,8 @@ from PIL import Image
 
 from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.concurrency import run_in_threadpool
-from fastapi.responses import Response
+from fastapi.responses import RedirectResponse, Response
+from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 # Import our classes from the migrated S1 services
@@ -41,6 +42,7 @@ from services.video import (
 
 # Exercise 5: talking to the FFmpeg container
 from app import ffmpeg_client
+from app.p2 import router as p2_router
 
 
 MAX_UPLOAD_BYTES = 10 * 1024 * 1024
@@ -49,12 +51,26 @@ MAX_IMAGE_PIXELS = 4_000_000
 
 
 app = FastAPI(
-    title="JPEG as a Service",
-    description="Our S1 JPEG encoder (color, resize, chroma, mini-JPEG, "
-                "JPEG vs JPEG2000) exposed as an HTTP API.",
-    version="0.3.0",
+    title="The Monster API",
+    description="S1 JPEG encoder, S2 MPEG-4 tools and P2 transcoding "
+                "(codec converter, Codec Wars, encoding ladder + HLS).",
+    version="1.0.0",
     max_body_size=MAX_REQUEST_BYTES,
 )
+
+
+# P2: transcoding endpoints (app/p2.py) and the web GUI (frontend/)
+app.include_router(p2_router)
+
+FRONTEND_DIR = Path(__file__).resolve().parent.parent / "frontend"
+if FRONTEND_DIR.is_dir():
+    app.mount("/ui", StaticFiles(directory=FRONTEND_DIR, html=True), name="ui")
+
+
+@app.get("/", include_in_schema=False)
+def home():
+    """Open the GUI when someone visits http://localhost:8000/"""
+    return RedirectResponse("/ui/")
 
 
 # EXERCISE 1: Health check

@@ -21,6 +21,8 @@ from contextlib import contextmanager
 
 DATA_DIR = os.environ.get("DATA_DIR", "/data")
 FFMPEG_URL = os.environ.get("FFMPEG_URL", "http://ffmpeg:9000")
+# Wait a bit longer than the worker's own FFmpeg timeout (P2 long encodes)
+TIMEOUT = int(os.environ.get("FFMPEG_TIMEOUT", "3600")) + 60
 
 
 class FFmpegError(Exception):
@@ -38,7 +40,7 @@ def _post(path, payload):
         headers={"Content-Type": "application/json"})
 
     try:
-        with urllib.request.urlopen(request, timeout=90) as response:
+        with urllib.request.urlopen(request, timeout=TIMEOUT) as response:
             answer = json.loads(response.read())
     except (urllib.error.URLError, TimeoutError, ValueError) as error:
         raise FFmpegError(f"FFmpeg container not available: {error}")
