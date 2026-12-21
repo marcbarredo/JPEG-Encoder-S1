@@ -70,6 +70,16 @@ def save_upload(file, job):
         raise HTTPException(400, "Empty file")
 
 
+def parse_fps(rate, default=25.0):
+    """ffprobe gives the frame rate as a fraction ("30000/1001")."""
+    num, _, den = str(rate or "").partition("/")
+    try:
+        fps = float(num) / float(den or 1)
+    except (ValueError, ZeroDivisionError):
+        return default
+    return round(fps, 3) if fps > 0 else default
+
+
 def describe_source(job):
     """
     Read the uploaded video with ffprobe (in the FFmpeg container).
@@ -87,14 +97,12 @@ def describe_source(job):
     if not info["streams"]:
         raise HTTPException(400, "The file has no video stream")
     video = info["streams"][0]
-    duration = float(video.get("duration") or info["format"].get("duration") or 0)
-    num, _, den = str(video.get("avg_frame_rate", "0/1")).partition("/")
-    fps = float(num) / float(den or 1) if float(den or 1) else 0
     return {
         "width": int(video["width"]),
         "height": int(video["height"]),
-        "fps": round(fps, 3) or 25.0,
-        "duration": duration,
+        "fps": parse_fps(video.get("avg_frame_rate")),
+        "duration": float(video.get("duration")
+                          or info["format"].get("duration") or 0),
         "has_audio": any(t.get("codec_type") == "audio"
                          for t in tracks["streams"]),
     }

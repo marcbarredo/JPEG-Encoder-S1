@@ -61,25 +61,57 @@ def run_ffmpeg(args):
                        "FFmpeg")
 
 
+# The only ffprobe queries the worker accepts (the API can't send its own)
+PROBE_PATH = re.compile(r"[0-9a-f]{32}/in\.mp4")
+PROBE_MODES = {
+    "video": ["-select_streams", "V:0", "-show_entries",
+              "stream=codec_name,profile,level,width,height,pix_fmt,"
+              "avg_frame_rate,bit_rate,duration:"
+              "format=format_name,duration,size,bit_rate"],
+    "tracks": ["-show_entries", "stream=index,codec_type,codec_name"],
+    "frames": ["-select_streams", "V:0", "-show_frames",
+               "-show_entries", "frame=pict_type,pkt_size"],
+}
+
+
 def run_ffprobe(path, mode):
     """Run one of the worker's fixed ffprobe queries."""
-    if mode == "tracks":
-        selection = ["-show_entries", "stream=index,codec_type,codec_name"]
-    elif mode == "frames":
-        selection = [
-            "-select_streams", "V:0", "-show_frames",
-            "-show_entries", "frame=pict_type,pkt_size",
-        ]
-    else:
-        entries = (
-            "stream=codec_name,profile,level,width,height,pix_fmt,avg_frame_rate,bit_rate,duration:"
-            "format=format_name,duration,size,bit_rate"
-        )
-        selection = ["-select_streams", "V:0", "-show_entries", entries]
     return run_command([
         "ffprobe", "-v", "error", "-protocol_whitelist", "file",
-        *selection, "-of", "json", "-i", path,
+        *PROBE_MODES[mode], "-of", "json", "-i", path,
     ], "ffprobe")
+
+
+def output(returncode, stdout, stderr, keep_stdout=False):
+    """Answer body. The end of the output is enough (metrics and errors are
+    printed last), except ffprobe's JSON, which must stay complete."""
+    return {"returncode": returncode,
+            "stdout": stdout if keep_stdout else stdout[-5000:],
+            "stderr": stderr[-5000:]}
+
+
+def handle_run(payload):
+    """POST /run: {"args": [...]} -> run ffmpeg with those arguments."""
+    args = payload.get("args")
+    if not isinstance(args, list):
+        return 400, {"error": "body must be {\"args\": [...]}"}
+    if not all(map(is_safe_arg, args)):
+        return 400, {"error": "arguments must stay in /data"}
+    return 200, output(*run_ffmpeg(args))
+
+
+def handle_probe(payload):
+    """POST /probe: {"path": "<job>/in.mp4", "mode": ...} -> ffprobe JSON."""
+    path = payload.get("path")
+    if not isinstance(path, str) or not PROBE_PATH.fullmatch(path):
+        return 400, {"error": "path must identify a shared MP4 job"}
+    mode = payload.get("mode", "video")
+    if mode not in PROBE_MODES:
+        return 400, {"error": "mode must be video, tracks, or frames"}
+    return 200, output(*run_ffprobe(path, mode), keep_stdout=True)
+
+
+POST_ROUTES = {"/run": handle_run, "/probe": handle_probe}
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -99,53 +131,30 @@ class Handler(BaseHTTPRequestHandler):
             self.send_json(404, {"error": "not found"})
 
     def do_POST(self):
-        if self.path not in ("/run", "/probe"):
+        handler = POST_ROUTES.get(self.path)
+        if handler is None:
             self.send_json(404, {"error": "not found"})
             return
+        payload = self.read_payload()
+        if payload is None:
+            self.send_json(400, {"error": "invalid body size"})
+            return
+        self.send_json(*handler(payload))
 
+    def read_payload(self):
+        """The JSON body as a dict ({} if it is not valid JSON), or None
+        if its size is out of range."""
         try:
             length = int(self.headers.get("Content-Length", 0))
         except ValueError:
-            length = 0
+            return None
         if length <= 0 or length > MAX_BODY:
-            self.send_json(400, {"error": "invalid body size"})
-            return
-
+            return None
         try:
             payload = json.loads(self.rfile.read(length))
         except ValueError:
-            payload = None
-
-        if self.path == "/probe":
-            path = payload.get("path") if isinstance(payload, dict) else None
-            if not isinstance(path, str) or not re.fullmatch(r"[0-9a-f]{32}/in\.mp4", path):
-                self.send_json(400, {"error": "path must identify a shared MP4 job"})
-                return
-
-            mode = payload.get("mode", "video")
-            if mode not in ("video", "tracks", "frames"):
-                self.send_json(400, {"error": "mode must be video, tracks, or frames"})
-                return
-
-            returncode, stdout, stderr = run_ffprobe(path, mode)
-            self.send_json(200, {"returncode": returncode, "stdout": stdout,
-                                 "stderr": stderr[-5000:]})
-            return
-
-        if not isinstance(payload, dict) or "args" not in payload:
-            self.send_json(400, {"error": "body must be {\"args\": [...]}"})
-            return
-
-        args = payload["args"]
-        if not isinstance(args, list) or not all(map(is_safe_arg, args)):
-            self.send_json(400, {"error": "arguments must stay in /data"})
-            return
-
-        returncode, stdout, stderr = run_ffmpeg(args)
-        # The end of the output is enough (metrics and errors are last)
-        self.send_json(200, {"returncode": returncode,
-                             "stdout": stdout[-5000:],
-                             "stderr": stderr[-5000:]})
+            return {}
+        return payload if isinstance(payload, dict) else {}
 
     def log_message(self, fmt, *args):
         # One short line per request in `docker compose logs ffmpeg`

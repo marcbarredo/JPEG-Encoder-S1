@@ -2,36 +2,13 @@
 
 import os
 import re
-import subprocess
+
+# Every function takes a `runner`: the API passes
+# app.ffmpeg_client.run_ffmpeg (FFmpeg container), the tests a fake.
+# (The S1 version, which ran FFmpeg locally, lives in ../ex9_battle.py.)
 
 
-def run_ffmpeg(arguments):
-    """
-    Execute FFmpeg locally and return its diagnostic output.
-
-    This is the S1 version. Inside docker-compose the API passes
-    app.ffmpeg_client.run_ffmpeg instead, which runs the same command in
-    the FFmpeg container. Every function below accepts a `runner` so it
-    works with both.
-    """
-
-    command = [
-        "ffmpeg",
-        "-hide_banner",
-        "-y"
-    ] + arguments
-
-    result = subprocess.run(
-        command,
-        capture_output=True,
-        text=True,
-        check=True
-    )
-
-    return result.stderr
-
-
-def get_metric(image_path, metric, original_path, runner=run_ffmpeg):
+def get_metric(image_path, metric, original_path, runner):
     """
     Calculate PSNR or SSIM using FFmpeg.
     """
@@ -61,21 +38,6 @@ def get_metric(image_path, metric, original_path, runner=run_ffmpeg):
     return float(values[-1])
 
 
-def save_zoom(image_path, output_path, runner=run_ffmpeg):
-    """
-    Save an enlarged region to compare artifacts.
-    """
-
-    runner([
-        "-i", str(image_path),
-        "-vf",
-        "crop=96:54:372:190,scale=768:432:flags=neighbor",
-        "-frames:v", "1",
-        "-update", "1",
-        str(output_path)
-    ])
-
-
 # P1 EXERCISE 6: the battle as a service
 
 # For both encoders a BIGGER -q:v means MORE compression (smaller file).
@@ -95,7 +57,7 @@ CODECS = {
 }
 
 
-def compress_to_size(codec, job, job_path, target_size, runner=run_ffmpeg):
+def compress_to_size(codec, job, job_path, target_size, runner):
     """
     Find the best quality (smallest -q:v) whose file is <= target_size.
 
@@ -134,7 +96,7 @@ def compress_to_size(codec, job, job_path, target_size, runner=run_ffmpeg):
     return high, encode(high), True
 
 
-def battle(job, job_path, target_size, runner=run_ffmpeg):
+def battle(job, job_path, target_size, runner):
     """
     JPEG vs JPEG2000 at the same file size.
     The input must already be saved as <job>/in.png.
