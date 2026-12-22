@@ -238,8 +238,20 @@ The original Codec Wars test hit a Windows file lock on `progress.txt`
 before the change and passed on the full rerun. Docker Compose verification
 is pending because the test terminal could not access the Docker engine.
 
-**Review and decision.** The PR is awaiting automatic review. The authors
-will decide whether to merge after checking the review and the test results.
+**AI review.** CodeRabbit was installed for this repository only. It required
+an explicit trigger because the repository had fewer than ten stars. Codex
+selected `Trigger review` and CodeRabbit then analysed the four files and
+posted its [review](https://github.com/marcbarredo/JPEG-Encoder-S1/pull/2#pullrequestreview-6467241397).
+
+**Decision — do not merge PR #2 as submitted.** The implementation follows
+the separation between HTTP handling, filter construction and the FFmpeg
+worker. The tests verify real output, but they do not establish isolation
+between uploads. CodeRabbit flagged a [major privacy issue](https://github.com/marcbarredo/JPEG-Encoder-S1/pull/2#discussion_r5022916234).
+An uploaded playlist could cause the worker to read frames from a different
+job. The green GitHub check confirms that CodeRabbit finished its review.
+It does not establish that the code is safe. We kept the feature off `main`.
+Before reconsidering it, we would restrict both probing and decoding to
+self-contained video containers and add regression tests for job isolation.
 
 ## 8. Refactor with AI
 
