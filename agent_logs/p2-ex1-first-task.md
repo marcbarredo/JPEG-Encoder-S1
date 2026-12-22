@@ -53,3 +53,16 @@ in the report if the teacher wants it).
 - Real VMAF numbers and the `test_codec_wars_with_real_vmaf` test.
 - That the static FFmpeg build still passes the S2 tests in Docker.
 - Playing the HLS stream in a real browser and recording the quality switch.
+
+## 5. After our first real run in Docker (22 December)
+
+Codec Wars on BBB 1080p at 1500 kb/s gave VP8 VMAF 54.9 and VP9 64.4,
+while H.265 got 93.0 and AV1 94.2, even though VP9 used MORE bits than
+H.265 (1936 vs 1885 kb/s). The agent did not accept the numbers: it
+suspected the measurement, not the codec. Test: SSIM of the same VP9 file
+was 0.975 when frames were paired by timestamp and 0.993 when paired by
+frame number (H.264/MP4: 0.9956 both ways). Cause: WebM stores times in
+milliseconds (0, 33, 67, 100 ms at 30 fps), so libvmaf's timestamp
+pairing sometimes compared a frame with its neighbour. Fix: renumber the
+frames (`settb=AVTB,setpts=N/fps/TB`) on both inputs before libvmaf.
+

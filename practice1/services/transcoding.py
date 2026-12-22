@@ -268,16 +268,22 @@ def codec_wars_encode_args(job, encoder, bitrate_kbps, seconds):
     ]
 
 
-def vmaf_args(job, encoder, seconds, threads=4):
+def vmaf_args(job, encoder, seconds, fps, threads=4):
     """
     Compare the encoded file with the same seconds of the source.
     libvmaf: first input = distorted, second input = reference.
-    Both are converted to the same pixel format and timestamps start at 0.
     Docs: https://ffmpeg.org/ffmpeg-filters.html#libvmaf
+
+    Frames are paired by their NUMBER, not by their timestamp: WebM stores
+    times in milliseconds, so at 30 fps a frame is at 33 or 34 ms, and
+    pairing by timestamp sometimes compared a frame with its neighbour.
+    That made VP8/VP9 look much worse than they are (found in our first
+    real run: VP9 at 1.9 Mb/s got VMAF 64 while H.265 got 93).
     """
+    renumber = f"settb=AVTB,setpts=N/{fps}/TB"
     graph = (
-        "[0:v]format=yuv420p,setpts=PTS-STARTPTS[dist];"
-        "[1:v]format=yuv420p,setpts=PTS-STARTPTS[ref];"
+        f"[0:v]format=yuv420p,{renumber}[dist];"
+        f"[1:v]format=yuv420p,{renumber}[ref];"
         f"[dist][ref]libvmaf=log_fmt=json:log_path={job}/vmaf_{encoder.name}.json"
         f":n_threads={threads}"
     )
@@ -297,7 +303,7 @@ def read_vmaf(path):
 
 
 def codec_wars(job, job_path, bitrate_kbps, seconds, run_step,
-               encoders=None, clock=time.perf_counter):
+               fps=25.0, encoders=None, clock=time.perf_counter):
     """
     Encode the same clip with every codec at the same bitrate and measure
     encoding time, file size and VMAF.
@@ -314,7 +320,7 @@ def codec_wars(job, job_path, bitrate_kbps, seconds, run_step,
         name = f"wars_{encoder.name}.{encoder.container}"
         size = os.path.getsize(os.path.join(job_path, name))
 
-        run_step(vmaf_args(job, encoder, seconds))
+        run_step(vmaf_args(job, encoder, seconds, fps))
         vmaf = read_vmaf(os.path.join(job_path, f"vmaf_{encoder.name}.json"))
 
         results.append({

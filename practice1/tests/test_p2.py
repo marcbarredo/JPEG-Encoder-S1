@@ -156,7 +156,7 @@ def test_codec_wars_measures_time_size_and_vmaf(tmp_path):
             (tmp_path / args[-1]).write_bytes(b"x" * 250_000)
 
     table = transcoding.codec_wars("job", str(job), 1000, 2, fake_step,
-                                   clock=lambda: next(ticks))
+                                   fps=30, clock=lambda: next(ticks))
 
     assert [row["codec"] for row in table] == ["VP8", "VP9", "H.265", "AV1"]
     assert [row["vmaf"] for row in table] == [60.0, 80.0, 85.0, 90.0]
@@ -168,6 +168,9 @@ def test_codec_wars_measures_time_size_and_vmaf(tmp_path):
     encodes = [c for c in commands if "-lavfi" not in c]
     assert all(c[c.index("-b:v") + 1] == "1000k" for c in encodes)
     assert all(c[c.index("-t") + 1] == "2" for c in encodes)
+    # VMAF pairs frames by number (WebM's millisecond timestamps misalign)
+    vmafs = [c for c in commands if "-lavfi" in c]
+    assert all("setpts=N/30/TB" in c[c.index("-lavfi") + 1] for c in vmafs)
 
 
 def test_codec_wars_chart_is_a_png(tmp_path):

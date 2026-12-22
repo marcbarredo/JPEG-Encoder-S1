@@ -188,7 +188,8 @@ def codec_wars_endpoint(
         def run_step(args):
             return job.run_step(args, clip)
 
-        table = codec_wars(job.id, job.path, bitrate_kbps, clip, run_step)
+        table = codec_wars(job.id, job.path, bitrate_kbps, clip, run_step,
+                           fps=job.source["fps"])
         codec_wars_chart(table, bitrate_kbps,
                          os.path.join(job.path, "codec_wars.png"))
         return {"bitrate_kbps": bitrate_kbps, "seconds": clip,
