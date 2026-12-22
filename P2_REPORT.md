@@ -280,5 +280,4 @@ the HLS player, the 100 tests and what the AI got wrong. Recorded by us
 with a screen recorder; the AI cut the clips and added the titles and
 captions with FFmpeg. Big Buck Bunny (c) Blender Foundation, CC BY 3.0.
 
-Reflection (one page, written by us, without AI): _TODO (us):
-`REFLECTION.md`._
+**Reflection** (written by us, without AI): [`REFLECTION.md`](REFLECTION.md).
