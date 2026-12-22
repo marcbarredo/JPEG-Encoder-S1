@@ -195,8 +195,14 @@ the job produced. The ladder job plays in the same panel (exercise 5 GIF).
 
 ## 7. AI pipeline
 
-**Implementation.** Codex worked on `codex/video-thumbnails` from the
-issue text below. The endpoint returns one PNG immediately. With the default
+[Issue #1](https://github.com/marcbarredo/JPEG-Encoder-S1/issues/1) ·
+[Pull request #2](https://github.com/marcbarredo/JPEG-Encoder-S1/pull/2) ·
+[Implementation diff](https://github.com/marcbarredo/JPEG-Encoder-S1/pull/2/files)
+
+**Implementation.** Codex used the issue draft below to implement the endpoint
+on `codex/video-thumbnails`. The first local commit preceded publication of
+the issue. Codex then published the branch and opened PR #2 against `main`.
+The endpoint returns a single PNG in the HTTP response. With the default
 `count=9` it produces a 480×270 image with three rows of three frames.
 Each 160×90 cell preserves the source aspect ratio with black padding.
 For five frames, the grid has three columns and two rows. The last cell
@@ -232,8 +238,8 @@ The original Codec Wars test hit a Windows file lock on `progress.txt`
 before the change and passed on the full rerun. Docker Compose verification
 is pending because the test terminal could not access the Docker engine.
 
-**GitHub evidence and decision.** Pending publication, automatic review
-and the authors' merge decision.
+**Review and decision.** The PR is awaiting automatic review. The authors
+will decide whether to merge after checking the review and the test results.
 
 ## 8. Refactor with AI
 
