@@ -4,6 +4,7 @@ P2 - Codec Wars & the Monster API: the new endpoints.
     POST   /video/convert       exercise 2: VP8 / VP9 / H.265 / AV1
     POST   /video/codec-wars    exercise 3: same bitrate, time + size + VMAF
     POST   /video/ladder        exercises 4-5: encoding ladder packaged as HLS
+    POST   /video/thumbnails    exercise 7: a single PNG contact sheet
     GET    /jobs                list of jobs (GUI)
     GET    /jobs/{id}           status, progress and result of a job
     GET    /jobs/{id}/files/... the files a job produced (video, HLS, chart)
@@ -13,15 +14,17 @@ Long work runs as a background job (app/jobs.py): the POST answers
 202 + job id at once and the GUI polls GET /jobs/{id}.
 """
 
+import math
 import os
 from pathlib import Path
 
 from fastapi import APIRouter, File, Form, HTTPException, UploadFile
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, Response
 
 from app import ffmpeg_client
 from app.jobs import jobs
 from services.charts import codec_wars_chart
+from services.video import thumbnail_args
 from services.transcoding import (
     CONVERTER_ENCODERS,
     EncodingLadder,
@@ -56,9 +59,9 @@ def check_kbps(bitrate_kbps):
             400, f"bitrate_kbps must be between {MIN_KBPS} and {MAX_KBPS}")
 
 
-def save_upload(file, job):
+def save_upload(file, folder):
     """Stream the upload to <job>/in.mp4 (never all of it in memory)."""
-    target = os.path.join(job.path, "in.mp4")
+    target = os.path.join(folder, "in.mp4")
     written = 0
     with open(target, "wb") as out:
         while chunk := file.file.read(1024 * 1024):
@@ -80,29 +83,40 @@ def parse_fps(rate, default=25.0):
     return round(fps, 3) if fps > 0 else default
 
 
+def video_metadata(job_id):
+    """Probe the first video stream, falling back to the container duration."""
+    try:
+        info = ffmpeg_client.probe_mp4(job_id)
+        if not info["streams"]:
+            raise HTTPException(400, "The file has no video stream")
+        video = info["streams"][0]
+        duration = float(video.get("duration") or info["format"].get("duration") or 0)
+    except (ffmpeg_client.InvalidVideoError, ValueError) as error:
+        raise HTTPException(400, "Could not read the video") from error
+    except ffmpeg_client.FFmpegError as error:
+        raise HTTPException(503, str(error)) from error
+    return video, duration
+
+
 def describe_source(job):
     """
     Read the uploaded video with ffprobe (in the FFmpeg container).
     Any format FFmpeg can read is accepted (MP4, MOV, MKV, WebM...): the
     file is saved as in.mp4 but FFmpeg detects the real format itself.
     """
+    video, duration = video_metadata(job.id)
     try:
-        info = ffmpeg_client.probe_mp4(job.id)
         tracks = ffmpeg_client.probe_mp4(job.id, mode="tracks")
     except ffmpeg_client.InvalidVideoError as error:
         raise HTTPException(400, "Could not read the video") from error
     except ffmpeg_client.FFmpegError as error:
         raise HTTPException(503, str(error)) from error
 
-    if not info["streams"]:
-        raise HTTPException(400, "The file has no video stream")
-    video = info["streams"][0]
     return {
         "width": int(video["width"]),
         "height": int(video["height"]),
         "fps": parse_fps(video.get("avg_frame_rate")),
-        "duration": float(video.get("duration")
-                          or info["format"].get("duration") or 0),
+        "duration": duration,
         "has_audio": any(t.get("codec_type") == "audio"
                          for t in tracks["streams"]),
     }
@@ -112,7 +126,7 @@ def new_job(kind, file, params):
     """Create the job folder, store the upload and read its properties."""
     job = jobs.create(kind, params)
     try:
-        save_upload(file, job)
+        save_upload(file, job.path)
         job.source = describe_source(job)
     except HTTPException:
         jobs.delete(job.id)
@@ -230,6 +244,40 @@ def encoding_ladder(file: UploadFile = File(...)):
 
     jobs.start(job, work)
     return accepted(job)
+
+
+# Exercise 7: contact sheet
+
+@router.post("/video/thumbnails", tags=["P2 transcoding"],
+             max_body_size=MAX_VIDEO_BYTES + 1024 * 1024,
+             response_class=Response,
+             responses={200: {"content": {"image/png": {
+                 "schema": {"type": "string", "format": "binary"}
+             }}}})
+def video_thumbnails(file: UploadFile = File(...), count: str = Form("9")):
+    """Return one PNG with 1 to 25 evenly spaced frames (default 9)."""
+    # Validate manually so invalid form values return 400 like other P2 errors.
+    try:
+        samples = int(count)
+    except ValueError:
+        samples = 0
+    if not count.isdecimal() or not 1 <= samples <= 25:
+        raise HTTPException(400, "count must be an integer between 1 and 25")
+
+    with ffmpeg_client.job_folder() as (job, folder):
+        save_upload(file, folder)
+        _, duration = video_metadata(job)
+        if not math.isfinite(duration) or duration <= 0:
+            raise HTTPException(400, "Expected a video with a known duration")
+        try:
+            ffmpeg_client.run_ffmpeg(thumbnail_args(job, duration, samples))
+        except ffmpeg_client.FFmpegError as error:
+            raise HTTPException(503, str(error)) from error
+
+        sheet = Path(folder) / "sheet.png"
+        if not sheet.is_file() or not sheet.stat().st_size:
+            raise HTTPException(400, "No video frames could be decoded")
+        return Response(sheet.read_bytes(), media_type="image/png")
 
 
 # Jobs
