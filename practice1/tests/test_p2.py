@@ -47,8 +47,13 @@ needs_ffmpeg = pytest.mark.skipif(
 def worker_has_libvmaf():
     if not FFMPEG_UP:
         return False
+    # Ask for this one filter: the full `-filters` list is ~40 000
+    # characters and the worker only returns the last 5 000 of stdout,
+    # so "libvmaf" (in the middle of the list) was never found and the
+    # real VMAF test was always skipped.
     try:
-        return "libvmaf" in ffmpeg_client._call(["-filters"])["stdout"]
+        help_text = ffmpeg_client._call(["-h", "filter=libvmaf"])["stdout"]
+        return "Filter libvmaf" in help_text
     except ffmpeg_client.FFmpegError:
         return False
 
