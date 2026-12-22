@@ -83,14 +83,22 @@ the source). The worker image now uses a static FFmpeg build that
 includes libvmaf (`ffmpeg/Dockerfile`).
 
 Settings: BBB 1080p 30 fps (`bbb_sunflower_1080p_30fps_normal.mp4`), first
-20 s, target _TODO_ kb/s.
+20 s (video only), target **1500 kb/s** for every codec. Run in our Docker
+on a laptop with an Intel i7-10750H (6 cores), 22 December 2026.
 
 | Codec | Encode time (s) | Size (MB) | Real bitrate (kb/s) | VMAF |
 | --- | ---: | ---: | ---: | ---: |
-| VP8 | _TODO_ | | | |
-| VP9 | | | | |
-| H.265 | | | | |
-| AV1 | | | | |
+| VP8 | 19.29 | 4.33 | 1732 | 75.18 |
+| VP9 | 23.37 | 4.84 | 1936 | 92.49 |
+| H.265 | 12.68 | 4.71 | 1885 | 92.97 |
+| AV1 | **7.29** | **3.76** | **1504** | **94.21** |
+
+Our first run gave VP8 VMAF 54.9 and VP9 64.4 with exactly the same
+files: a measurement bug (libvmaf paired WebM frames by their
+millisecond timestamps, so some frames were compared with their
+neighbour). After pairing frames by number, only the VMAF of the two WebM
+codecs changed; times and sizes were identical. Details in
+`agent_logs/p2-ex1-first-task.md`, section 5.
 
 ![Codec Wars chart](screenshots/p2-ex3-codec-wars.png)
 
