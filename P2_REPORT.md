@@ -271,7 +271,14 @@ See `AI_EVALUATION.md`.
 
 ## 10. The final video
 
-Video: _TODO (us): link (YouTube unlisted / Drive). Never in the repo._
+**Video (2:59):** https://drive.google.com/file/d/1Wak-gHuqcc8_rLQ9191PIMwOKEdxGa__/view?usp=sharing
+
+A trailer + demo of the Monster API: architecture, `docker compose up`,
+converting the whole film to AV1 (progress bar at 10× speed), Codec Wars
+and the story of our VMAF bug, the encoding ladder switching quality in
+the HLS player, the 100 tests and what the AI got wrong. Recorded by us
+with a screen recorder; the AI cut the clips and added the titles and
+captions with FFmpeg. Big Buck Bunny (c) Blender Foundation, CC BY 3.0.
 
 Reflection (one page, written by us, without AI): _TODO (us):
 `REFLECTION.md`._
