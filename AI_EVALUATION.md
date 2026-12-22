@@ -20,6 +20,8 @@ Facts first; our verdict at the end.
 | 6 | **Left our repo in a state that could break GitHub Desktop.** Working on our PC through a restricted shell (no delete permission), its `git fetch`/`git status` left `.lock` files inside `.git`, and a `tar` extraction failed half way. It noticed, asked for permission and cleaned them, but a stale `index.lock` makes every later git command fail. Windows line endings (CRLF) also made 9 unchanged files look "modified" until we discarded them. | P1 delivery (8 Dec) | our conversation; GitHub Desktop screenshots |
 | 7 | **Wrong answer for a non-video file.** The Codex "Sol" version of `/video/resize` sent a non-MP4 upload to FFmpeg and returned 503 (server error) instead of 400 (bad input). | S2 ex10 | `PROMPTS.md` (root), exercise 10 |
 | 8 | Small slips: an unquoted `*` in a test command fired dozens of requests; the first Codec Wars chart title said "Big Buck Bunny" for any video; the first GUI put FFmpeg error text into the page as HTML. | P2 | `agent_logs/p2-ex1-first-task.md` |
+| 9 | **Wrong measurement that looked plausible.** In our first real Codec Wars run VP8 got VMAF 54.9 and VP9 64.4 (H.265 93.0). The agent's libvmaf command paired frames by timestamp, and WebM's millisecond timestamps made it compare some frames with their neighbours. It only showed up with real WebM files in Docker; its unit tests used a fake VMAF. The agent did catch it when it saw the numbers (VP9 used more bits than H.265 but scored 30 points less), proved it with SSIM (0.975 vs 0.993) and fixed it. | P2 ex3, found in our Docker run | commit `6399177`, `agent_logs/p2-ex1-first-task.md` section 5 |
+| 10 | **A test that could never run.** The real-VMAF test checked for libvmaf by searching `ffmpeg -filters`, but the worker only returns the last 5000 characters of a ~40 000-character list, so the test was ALWAYS skipped ("1 skipped" looked harmless). Fixed by asking for that one filter. | P2, the agent noticed the "1 skipped" in our Docker run and checked which test it was | commit `cc14182` |
 
 ## Where it shined
 
@@ -39,7 +41,7 @@ Facts first; our verdict at the end.
 | P1 ex6 (`/battle`) | 2 (4:4:4 numbers, then 4:2:0) | the agent |
 | P1 ex7 (tests) | 2 (weak test, then fixed) | the agent, when we asked |
 | S2 ex7 (motion vectors) | 2 | Codex + frame hashes |
-| P2 ex2–6 | _TODO (us): how many after we run it in Docker_ | |
+| P2 ex2–6 | 3 (built and tested locally; VMAF fixed after the first Docker run; skipped test fixed after the second) | the agent, both times after seeing OUR Docker results |
 
 ## Our verdict
 
