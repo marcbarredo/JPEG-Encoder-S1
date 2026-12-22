@@ -104,7 +104,7 @@ codecs changed; times and sizes were identical. Details in
 
 ### When is AV1 worth it? (written by us, without AI)
 
-_TODO (us)._
+AV1 is useful for platforms like YouTube or Netflix because it uses 20% fewer bits while keeping better quality. However, older phones may use more battery and CPU to decode it. H.265 and VP9 are still good options because of their compatibility. AV1 was faster in our test, but we used a fast preset, so it is not a fair comparison. Also, our test was limited to a 20-second cartoon, so the results could change with other videos or bitrates.
 
 ## 4. Encoding ladder
 
