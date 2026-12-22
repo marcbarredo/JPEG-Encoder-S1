@@ -13,14 +13,18 @@ import json
 import os
 import time
 import urllib.request
+from io import BytesIO
+from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
+from PIL import Image
 
 from app import ffmpeg_client, jobs as jobs_module
 from app.main import app
 from services import transcoding
 from services.charts import codec_wars_chart
+from services.video import thumbnail_args
 from services.transcoding import (
     ALL_ENCODERS,
     CONVERTER_ENCODERS,
@@ -228,6 +232,37 @@ def test_failed_job_reports_the_error(tmp_path, monkeypatch):
 
 # Routes: validation (no FFmpeg needed)
 
+def test_thumbnail_args_for_partial_row():
+    args = thumbnail_args("abc", 10.0, 5)
+    assert args[args.index("-i") + 1] == "abc/in.mp4"
+    graph = args[args.index("-vf") + 1]
+    assert "fps=5/10.0" in graph
+    assert "scale=160:90" in graph
+    assert "tile=3x2:nb_frames=5" in graph
+    assert args[args.index("-frames:v") + 1] == "1"
+    assert args[-1] == "abc/sheet.png"
+
+
+@pytest.mark.parametrize("count", ["0", "26", "-1", "3.5", "abc"])
+def test_thumbnails_reject_invalid_count(count):
+    response = client.post("/video/thumbnails", data={"count": count},
+                           files={"file": ("clip.mp4", b"test")})
+    assert response.status_code == 400
+    assert "count" in response.json()["detail"]
+
+
+def test_thumbnails_clean_up_on_worker_failure(tmp_path, monkeypatch):
+    monkeypatch.setattr(ffmpeg_client, "DATA_DIR", str(tmp_path))
+
+    def offline(job, **kwargs):
+        raise ffmpeg_client.FFmpegError("worker unavailable")
+
+    monkeypatch.setattr(ffmpeg_client, "probe_mp4", offline)
+    response = client.post("/video/thumbnails", files={"file": ("a", b"x")})
+    assert response.status_code == 503
+    assert not list(tmp_path.iterdir())
+
+
 def test_convert_rejects_unknown_codec():
     response = client.post("/video/convert",
                            files={"file": ("a.mp4", b"1234", "video/mp4")},
@@ -287,6 +322,52 @@ def wait_for(job_id, timeout=300):
             return job
         time.sleep(0.5)
     raise AssertionError("job did not finish in time")
+
+
+@needs_ffmpeg
+def test_thumbnails_reject_non_video():
+    response = client.post("/video/thumbnails",
+                           files={"file": ("fake.mp4", b"not a video")})
+    assert response.status_code == 400
+
+
+@needs_ffmpeg
+@pytest.mark.parametrize("count, size", [
+    (None, (480, 270)), (1, (160, 90)), (25, (800, 450)),
+])
+def test_thumbnail_png_size_and_codec(count, size):
+    response = client.post(
+        "/video/thumbnails", data={} if count is None else {"count": count},
+        files={"file": ("video.mp4", make_clip(seconds=0.5))})
+    assert response.status_code == 200, response.text[:200]
+    assert response.headers["content-type"] == "image/png"
+    with ffmpeg_client.job_folder() as (job, path):
+        (Path(path) / "in.mp4").write_bytes(response.content)
+        video = ffmpeg_client.probe_mp4(job)["streams"][0]
+    assert video["codec_name"] == "png"
+    assert (video["width"], video["height"]) == size
+
+
+@needs_ffmpeg
+def test_thumbnail_grid_samples_in_time_order():
+    # Five seconds of increasing brightness. A repeated first frame or a
+    # sixth sample in the spare cell would pass a dimensions-only test.
+    with ffmpeg_client.job_folder() as (job, path):
+        ffmpeg_client.run_ffmpeg([
+            "-f", "lavfi", "-i", "color=black:s=160x90:r=10:d=5,"
+            "geq=lum='40+40*floor(T)':cb=128:cr=128",
+            "-c:v", "libx264", f"{job}/clip.mp4",
+        ])
+        clip = (Path(path) / "clip.mp4").read_bytes()
+    response = client.post("/video/thumbnails", data={"count": 5},
+                           files={"file": ("clip.mp4", clip)})
+    assert response.status_code == 200, response.text[:200]
+    with Image.open(BytesIO(response.content)) as png:
+        assert png.size == (480, 180)
+        gray = png.convert("L")
+        centers = [gray.getpixel((x, y))
+                   for y in (45, 135) for x in (80, 240, 400)]
+    assert centers == pytest.approx([28, 75, 121, 168, 214, 0], abs=5)
 
 
 @needs_ffmpeg

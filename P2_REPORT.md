@@ -195,9 +195,20 @@ the job produced. The ladder job plays in the same panel (exercise 5 GIF).
 
 ## 7. AI pipeline
 
-_TODO (us): link to the issue, the PR, the AI review and our decision._
+[Issue #1](https://github.com/marcbarredo/JPEG-Encoder-S1/issues/1) ·
+[Pull request #2](https://github.com/marcbarredo/JPEG-Encoder-S1/pull/2) ·
+[Implementation diff](https://github.com/marcbarredo/JPEG-Encoder-S1/pull/2/files)
 
-Issue we wrote (paste it in GitHub → Issues → New):
+**Implementation.** Codex used the issue draft below to implement the endpoint
+on `codex/video-thumbnails`. The first local commit preceded publication of
+the issue. Codex then published the branch and opened PR #2 against `main`.
+The endpoint returns a single PNG in the HTTP response. With the default
+`count=9` it produces a 480×270 image with three rows of three frames.
+Each 160×90 cell preserves the source aspect ratio with black padding.
+For five frames, the grid has three columns and two rows. The last cell
+stays black. Very short clips can repeat frames.
+
+**Issue text**
 
 > **Title:** Add `POST /video/thumbnails` (contact sheet of a video)
 >
@@ -214,7 +225,21 @@ Issue we wrote (paste it in GitHub → Issues → New):
 >   that checks the PNG really is a grid of the expected size.
 > - All tests pass with `docker compose run --rm --build api pytest`.
 
-Decision: _TODO (us): merge or not, and why._
+**Verification.** On Windows, the API ran against the project's HTTP worker
+with local FFmpeg and ffprobe. All 112 tests passed (95.37% coverage),
+including 12 new cases in `practice1/tests/test_p2.py`. The integration
+tests probe the PNG codec and dimensions, then use a clip that gets brighter
+once per second to check the five sample positions and the empty sixth cell.
+A separate check with a portrait clip verified all 25 counts, including
+unused cells. Audio-only and empty uploads returned HTTP 400. No job files
+remained after this check.
+
+The original Codec Wars test hit a Windows file lock on `progress.txt`
+before the change and passed on the full rerun. Docker Compose verification
+is pending because the test terminal could not access the Docker engine.
+
+**Review and decision.** The PR is awaiting automatic review. The authors
+will decide whether to merge after checking the review and the test results.
 
 ## 8. Refactor with AI
 

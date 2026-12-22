@@ -1,11 +1,33 @@
 """Video processing through the shared FFmpeg worker."""
 
+from math import ceil, sqrt
+
 VIDEO_CHROMA_FORMATS = {
     "4:4:4": "yuv444p",
     "4:2:2": "yuv422p",
     "4:2:0": "yuv420p",
 }
 PACKAGE_DURATION_SECONDS = 20
+
+
+def thumbnail_args(job, duration, count):
+    """Sample the video in time order and fit each frame in a 160x90 cell."""
+    columns = ceil(sqrt(count))
+    rows = ceil(count / columns)
+    # Reset timestamps for clips starting away from zero. If the last
+    # timestamp rounds down, repeat the last frame to fill the final cell.
+    filters = (
+        f"setpts=PTS-STARTPTS,fps={count}/{duration}:eof_action=pass,"
+        "scale=160:90:force_original_aspect_ratio=decrease:reset_sar=1,"
+        "pad=160:90:(ow-iw)/2:(oh-ih)/2,"
+        f"tpad=stop_mode=clone:stop={count},"
+        f"tile={columns}x{rows}:nb_frames={count}"
+    )
+    return [
+        "-loglevel", "error", "-protocol_whitelist", "file",
+        "-i", f"{job}/in.mp4", "-map", "0:V:0", "-vf", filters,
+        "-frames:v", "1", "-update", "1", f"{job}/sheet.png",
+    ]
 
 
 def resize_video_mp4(job, width, height, runner):
