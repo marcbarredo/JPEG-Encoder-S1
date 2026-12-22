@@ -70,7 +70,12 @@ with ffprobe** for all four codecs.
   a BBB upload would get 413. Now only the video routes allow 1 GiB.
 - The worker killed any FFmpeg after 60 s: too short for AV1. Now
   `FFMPEG_TIMEOUT` (1 h) in `docker-compose.yml`.
-- _TODO (us): anything we found when testing it in Docker._
+- In our Docker the converter worked at the first try: the four
+  `test_convert_produces_the_requested_codec` tests (real FFmpeg +
+  ffprobe check of the output codec) passed (100 passed, 0 skipped,
+  95.87 % coverage). The problems we found in Docker were in Codec Wars
+  (section 3) and in a test that was always skipped (see
+  `AI_EVALUATION.md`).
 
 ## 3. Codec Wars
 
@@ -164,7 +169,13 @@ fires `LEVEL_SWITCHED`; buttons force a rendition.
 
 ![Player switching quality](screenshots/p2-ex5-hls-switch.gif)
 
-_TODO (us): record the GIF (see instructions)._
+In the GIF (BBB 1080p through our ladder, played in the GUI): the player
+starts on **1080p** (1920×1080), we force **360p** and "Now playing"
+changes to 640×360 and the picture gets softer, then we press **Auto**
+and hls.js climbs back to 1080p on its own (local network = plenty of
+bandwidth). "Now playing" shows the `BANDWIDTH` of the playlist (peak,
+video + audio), so 1080p shows ~6800 kb/s although its average video
+bitrate is 5000 kb/s.
 
 ## 6. GUI
 
@@ -175,7 +186,12 @@ live progress bar for every job (queue + percentage), and the result:
 video player for conversions, HLS player with quality buttons for the
 ladder, table + chart for Codec Wars, and download links.
 
-Demo: _TODO (us): `screenshots/p2-ex6-gui.png` / link to a demo video._
+![The GUI with a finished Codec Wars job](screenshots/p2-ex6-gui.png)
+
+The GUI after running BBB 1080p through **Ladder + HLS** and **Codec
+Wars**: the job list on the left (both done, with their progress bars),
+the Codec Wars table and chart on the right and the links to every file
+the job produced. The ladder job plays in the same panel (exercise 5 GIF).
 
 ## 7. AI pipeline
 
