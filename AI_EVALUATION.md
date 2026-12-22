@@ -45,5 +45,4 @@ Facts first; our verdict at the end.
 
 ## Our verdict
 
-_TODO (us): in your own words: would you trust it alone? For what yes and
-for what not? Is it better at finding problems or at creating them?_
+We think AI is useful, but it makes both mistakes and helps find problems. Although there were more mistakes than successes, most were detected before the delivery. It helped us find issues like the 4:4:4 problem and the VMAF error, although the VMAF one only appeared after we checked the results ourselves in Docker. We would give it a 7/10 because it saves a lot of time, but we would never let it work completely alone. Someone always needs to test the code and check that the results are correct.
